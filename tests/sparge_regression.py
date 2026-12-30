@@ -17,12 +17,12 @@ uint16_t massSensor=1000;
 float toLiter=100;
 uint8_t spargePumpSpeed=100;
 struct Pump {
- int speed=0; uint16_t flow=0;
+ int speed=0; uint16_t flow=0; int calibrations=0; float total=0;
  void pumpFlowReset(){flow=0;}
  void setPumpSpeed(int v){speed=v;}
  uint16_t pumpFlow(){return flow;}
- float flowTotal(){return flow;}
- void setFlowScale(float v){if(!isfinite(v)) abort();}
+ float flowTotal(){return total;}
+ void setFlowScale(float v){if(!isfinite(v) || v<=0) abort(); calibrations++;}
 };
 Pump m,b; Pump *mashPump=&m,*boilPump=&b;
 enum {VALVE_BOIL_RET,VALVE_MASH_IN,VALVE_MASH_RET,VALVE_BOIL_IN,VALVE_CLOSE,VALVE_OPEN};
@@ -32,11 +32,26 @@ void Brewie_Pause(){brewiePause=true;m.speed=b.speed=0;}
 struct SerialMock {template<class T> void print(T){} template<class T> void println(T){} } Serial;
 '''
 suffix = r'''
-int main(){
+int main(int argc,char** argv){
+ int scenario=atoi(argv[1]);
  Run_Sparge(); clock_ms=4001; Run_Sparge(); Run_Sparge();
  if(m.speed==0) return 2;
- clock_ms+=60001; Run_Sparge(); Run_Sparge();
- printf("timeout mash=%d boil=%d pause=%d\n",m.speed,b.speed,brewiePause);
+ if(scenario==0){
+   clock_ms+=60001; Run_Sparge(); Run_Sparge();
+ }else{
+   m.flow=2001; m.total=scenario==3?2001:0;
+   Run_Sparge(); clock_ms+=4001; massSensor=1200; Run_Sparge();
+   if(m.speed!=0 || b.speed==0) return 3;
+   if(scenario==1){clock_ms+=60001; Run_Sparge(); Run_Sparge();}
+   else{
+     b.flow=2001; b.total=scenario==3?2001:0;
+     Run_Sparge(); Run_Sparge(); clock_ms+=4001; Run_Sparge();
+     clock_ms+=15001; Run_Sparge(); Run_Sparge();
+     printf("calibration scenario=%d mash=%d boil=%d pause=%d\\n",scenario,m.calibrations,b.calibrations,brewiePause);
+     return (!brewiePause && m.calibrations==(scenario==3) && b.calibrations==(scenario==3))?0:4;
+   }
+ }
+ printf("timeout scenario=%d mash=%d boil=%d pause=%d\\n",scenario,m.speed,b.speed,brewiePause);
  return (m.speed==0 && b.speed==0 && brewiePause)?0:1;
 }
 '''
@@ -45,4 +60,5 @@ with tempfile.TemporaryDirectory() as d:
  p.write_text(prefix+routine+suffix)
  exe=pathlib.Path(d)/"test"
  subprocess.run(["g++","-std=c++17",str(p),"-o",str(exe)],check=True)
- subprocess.run([str(exe)],check=True)
+ for scenario in range(4):
+  subprocess.run([str(exe),str(scenario)],check=True)
