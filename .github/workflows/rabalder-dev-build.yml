@@ -27,6 +27,7 @@ jobs:
           python3 tests/resume_regression.py
           python3 tests/diagnostics_regression.py
           python3 tests/frontend_protocol_replay.py
+          python3 tests/full_brew_simulation.py --sanitize
       - name: Set up Arduino CLI
         uses: arduino/setup-arduino-cli@v2.0.0
         with:

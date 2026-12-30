@@ -1,0 +1,368 @@
+// Host-only harness. The firmware control functions are extracted verbatim by
+// full_brew_simulation.py. No Arduino, hardware device, or network access.
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <cmath>
+#include <cassert>
+#include <string>
+#include <sstream>
+#include <deque>
+#include <vector>
+#include <iostream>
+#include <iomanip>
+#include <algorithm>
+#include <array>
+#include <fstream>
+#include "Arduino.h"
+#include "B20Plus.h"
+#include "Valves.h"
+#include "RabalderDiagnostics.h"
+
+static uint32_t clockMs=0;
+uint32_t millis(){return clockMs;}
+void delay(uint32_t n){clockMs+=n;}
+int gpio[128]={};
+uint8_t valveError[10]={};
+uint8_t valveState[10]={};
+void digitalWrite(int p,int v){assert(p>=0 && p<128);gpio[p]=v;}
+int digitalRead(int p){assert(p>=0 && p<128);return gpio[p];}
+bool setValve(uint8_t p,uint8_t v){assert(p<10);valveState[p]=v;return true;}
+char* dtostrf(double v,signed char width,unsigned char prec,char* p){
+    // Mock Arduino formatting; important control/state paths use the real code.
+    std::snprintf(p,32,"%*.*f",int(width),int(prec),v);return p;
+}
+
+struct SerialPort {
+    std::deque<uint8_t> rx;
+    std::string tx;
+    int available(){return int(rx.size());}
+    int read(){if(rx.empty())return -1; auto b=rx.front();rx.pop_front();return b;}
+    int peek(){return rx.empty()?-1:rx.front();}
+    int availableForWrite(){return 63;}
+    size_t write(uint8_t b){tx+=char(b);return 1;}
+    size_t write(const uint8_t* b,size_t n){tx.append(reinterpret_cast<const char*>(b),n);return n;}
+    size_t print(const char* s){tx+=s;return std::strlen(s);}
+    template<class T> size_t print(T v){std::ostringstream s;s<<v;tx+=s.str();return s.str().size();}
+    template<class T> void println(T v){print(v);tx+="\r\n";}
+} Serial;
+
+struct Pump {
+    int speed=0;
+    bool dry=false,clogged=false,out=false,flowEnabled=true;
+    double flow=0,total=0;
+    unsigned calibrations=0;
+    void setPumpSpeed(uint8_t n){speed=std::min<int>(n,220);dry=false;clogged=false;if(!speed)out=false;else total=0;}
+    void setPumpOut(){out=true;}
+    void pumpFlowReset(){flow=0;total=0;}
+    uint16_t pumpFlow(){return uint16_t(std::fmod(flow,65536));}
+    float flowTotal(){return float(total);}
+    void setFlowScale(float f){assert(std::isfinite(f)&&f>0);calibrations++;}
+    bool pumpIsDry(){return dry;}
+    bool pumpIsClogged(){bool v=clogged;clogged=false;return v;}
+    bool isRunning(){return speed>0;}
+    float pumpTach(){return speed && flowEnabled && !dry?100.0f:0.0f;}
+    unsigned pumpDiag(){return speed?1:0;}
+    void Pump_Speed_Control(float){}
+    void evolve(uint32_t ms){if(speed>0 && flowEnabled && !dry){flow+=ms*.125;total+=ms*.125;}}
+} m,b;
+struct Brewie {
+    float mashTarget=0,boilTarget=0,boilingPoint=100;
+    bool cooling=false,mashReached=false,boilReached=false,mashError=false,boilError=false,coolingError=false;
+    bool mashHeater=false,boilHeater=false;
+    void Start(){}
+    void Reset(){mashTarget=boilTarget=0;cooling=false;mashHeater=boilHeater=false;mashReached=boilReached=false;mashError=boilError=coolingError=false;}
+    void SetHeating(){cooling=false;}
+    void SetCooling(){cooling=true;coolingError=false;}
+    void setTemperatures(float ma,float bo){if(ma>=0)mashTarget=ma;if(bo>=0)boilTarget=bo;mashReached=boilReached=false;mashError=boilError=false;if(ma==0)mashHeater=false;if(bo==0)boilHeater=false;}
+    void SetBoilingPoint(float x){boilingPoint=x;}
+    float GetBoilingPoint(){return boilingPoint;}
+    bool MashHeaterOn(){return mashHeater;}
+    bool BoilHeaterOn(){return boilHeater;}
+    bool MashTempReached(){return mashReached;}
+    bool BoilTempReached(){return boilReached;}
+    bool ReadMashError(){bool x=mashError;mashError=false;return x;}
+    bool ReadBoilError(){bool x=boilError;boilError=false;return x;}
+    bool ReadCoolingError(){bool x=coolingError;coolingError=false;return x;}
+    void Temperature_Control(){}
+    void Temperature_Average(){}
+} controller;
+
+// Extern declarations before including the actual extracted code.
+void Process_Sensors(){}
+void Process_Temperature(){}
+void Power_On();
+void Power_Off();
+bool Brewie_Read();
+void Brewie_Status();
+uint8_t floatToStringAppend(float*,char*);
+void Brewie_ACK_Write();
+void Brewie_Command_Decode();
+void Brewie_Step();
+void Step_Change();
+void Process_Step();
+bool Step_Complete();
+void Run_Sparge();
+void Fill_Boil_Tank();
+void Safety_Check();
+void Close_All_Valves();
+void Brewie_Reset();
+void Brewie_Pause();
+void Fast_Water_Readings();
+#include "Notifications.h"
+#include "Notifications.cpp"
+
+struct Event { RBEvent id;uint16_t a,b,c,d;int step;uint32_t ms;};
+std::vector<Event> events;
+static RBDiagnostics rbDiagnostics;
+extern int8_t currStep;
+static void RBLog(RBEvent e,uint16_t a=0,uint16_t b=0,uint16_t c=0,uint16_t d=0){
+    events.push_back({e,a,b,c,d,currStep,millis()});
+    rbDiagnostics.log(millis(),currStep,e,a,b,c,d);
+}
+#include "firmware_extracted.inc"
+
+void Power_On(){powerOn=true;}
+void Power_Off(){Brewie_Reset();Close_All_Valves();powerOn=false;}
+
+static double massRaw=200;
+static bool waterFlow=true;
+static void advance(uint32_t ms){
+    const uint32_t until=millis()+ms;
+    while(millis()<until){
+        const unsigned dt=std::min<uint32_t>(5,until-millis());
+        clockMs+=dt;
+        if(waterFlow && gpio[INLET_1]) massRaw+=0.035*dt; // synthetic 0.35 L/s at scale 100
+        massSensor=uint16_t(massRaw);
+        m.evolve(dt);b.evolve(dt);
+        loop();
+    }
+}
+
+static void check(bool result,const std::string& msg){
+    if(!result){std::cerr<<"FAIL "<<msg<<" t="<<millis()<<" step="<<int(currStep)<<" active="<<stepActive<<" flags="<<brewing<<","<<brewiePause<<","<<spargeOverride<<","<<brewieWaterFill<<","<<brewieStepRequestFlag<<" speeds="<<m.speed<<","<<b.speed<<" mass="<<massSensor<<"\n";std::abort();}
+}
+static bool eventSeen(RBEvent e,uint16_t a,uint16_t b,size_t from=0){
+    for(size_t i=from;i<events.size();i++)if(events[i].id==e && events[i].a==a && events[i].b==b)return true;
+    return false;
+}
+static size_t indexEvent(RBEvent e,uint16_t a,size_t from){
+    for(size_t i=from;i<events.size();i++)if(events[i].id==e && events[i].a==a)return i;
+    return events.size();
+}
+static int packetId=65;
+static void command(const std::string& payload){
+    check(payload.size()<100,"payload size for this test");
+    // Match historical frame layout. MCU reader does not verify its check byte;
+    // this fixture uses a placeholder, not a CRC/transport validation.
+    std::string frame="$";frame+=char(packetId++);frame+=char(payload.size());frame+=payload;frame+="X*";
+    const std::string expected=std::string("$\x01",2)+frame[1]+"*\r\n";
+    const auto offset=Serial.tx.size();
+    for(unsigned char c:frame)Serial.rx.push_back(c);
+    // One byte per iteration through the real UART reader.
+    advance(uint32_t((frame.size()+3)*5));
+    check(Serial.rx.empty(),"RX drained");
+    check(Serial.tx.find(expected,offset)!=std::string::npos,"real MCU ACK");
+}
+using Recipe=std::array<int,21>;
+static Recipe recipe(int step,int primary,int seconds,int secondary=0){
+    Recipe r{};r[0]=step;r[STEP_PRIMARY]=primary;r[STEP_SECONDARY]=secondary;r[STEP_TIME]=seconds;return r;
+}
+static void route(Recipe& r,int mash,int boil,int mi,int bi,int mr,int br){
+    r[STEP_MASH_PUMP]=mash;r[STEP_BOIL_PUMP]=boil;r[STEP_MASH_INLET]=mi;r[STEP_BOIL_INLET]=bi;r[STEP_MASH_RETURN]=mr;r[STEP_BOIL_RETURN]=br;
+}
+static std::string payload(const Recipe& r){
+    std::string s="P103";for(auto v:r)s+=" "+std::to_string(v);return s;
+}
+static void accept(int index,uint32_t limit=4000){
+    for(uint32_t n=0;n<limit && currStep!=index;n+=25)advance(25);
+    check(currStep==index && stepActive,"accept expected recipe step "+std::to_string(index));
+}
+static void send(const Recipe& r){command(payload(r));}
+static void boot(){
+    brewie=&controller;mashPump=&m;boilPump=&b;toLiter=100;massRaw=200;massSensor=200;massTempInC=18;waterInletTemp=18;
+    machineVoltage=240;boardTemp=250;acCurrent=5;calibrationSent=true;
+    Brewie_Reset();Close_All_Valves();powerOn=true;advance(1000);command("P200");
+    check(brewing && notificationsEnabled,"start accepted");
+}
+static void stop(){
+    command("P999");advance(1000);
+    check(!brewing && currStep==-1 && m.speed==0 && b.speed==0 && !gpio[INLET_1] && !gpio[INLET_2] && controller.mashTarget==0 && controller.boilTarget==0,"explicit reset shuts down commands");
+}
+static Recipe sparge(int idx,int sec=100){
+    auto r=recipe(idx,6,sec,2);route(r,100,100,1,1,1,1);return r;
+}
+static Recipe boil(int idx,int sec=10){
+    auto r=recipe(idx,6,sec);route(r,0,120,0,1,0,1);r[STEP_BOIL_TEMP]=1000;return r;
+}
+static void inBoil(){
+    check(!spargeOverride && !brewieWaterFill && m.speed==0 && b.speed==120 && !valveState[VALVE_MASH_IN] && !valveState[VALVE_MASH_RET] && valveState[VALVE_BOIL_IN] && valveState[VALVE_BOIL_RET] && !gpio[INLET_1],"boil-only routing commands");
+}
+static void waitState(uint16_t to,uint32_t max=65000){
+    auto from=events.size();
+    for(uint32_t t=0;t<max;t+=10){advance(10);for(size_t i=from;i<events.size();i++)if(events[i].id==RB_SPARGE_STATE && events[i].b==to)return;}
+    check(false,"expected sparge state "+std::to_string(to));
+}
+static void enterSparge(int idx=0,int duration=100){
+    send(sparge(idx,duration));accept(idx);
+    check(spargeOverride && m.speed==0 && b.speed==0,"sparge override starts with both recipe pumps zero");
+}
+static void transitionCase(int target,bool manual){
+    boot();enterSparge();
+    // Buffer the successor before the old step ends, as the frontend does.
+    send(boil(1,300));
+    waitState(target);
+    size_t from=events.size();
+    if(manual)command("P204");
+    else {
+        // Expire the simulated recipe timer without modifying the firmware logic.
+        // Left time is the timer output of the simulated host clock; the normal
+        // full-cycle scenario below also exercises actual second-by-second expiry.
+        leftTime=0;
+        advance(10);
+    }
+    accept(1);
+    auto stopAt=indexEvent(RB_TRANSFER_STOP,manual?1:3,from);
+    auto acceptAt=indexEvent(RB_STEP_ACCEPT,1,from);
+    check(stopAt<acceptAt && acceptAt<events.size(),"old transfer stopped before new recipe acceptance");
+    inBoil();advance(2000);inBoil();
+    check(!eventSeen(RB_SPARGE_STATE,0,1,acceptAt),"no sparge restart after boil acceptance");
+    check(!spargeFlowFault && !brewiePause,"healthy simulated transition");
+    stop();
+    std::cout<<"PASS transition "<<(manual?"manual":"timed")<<" from sparge state "<<target<<"\n";
+}
+static void faultCase(int target){
+    boot();enterSparge(0,300);send(boil(1,300));waitState(target);
+    if(target==3)m.flowEnabled=false;else b.flowEnabled=false;
+    advance(61000);
+    check(spargeFlowFault && brewiePause && !brewing && m.speed==0 && b.speed==0 && !gpio[INLET_1],"timeout stops commands and latches");
+    check(eventSeen(RB_SPARGE_TIMEOUT,target,1),"timeout event");
+    command("P202");advance(1000);
+    check(!brewing && m.speed==0 && b.speed==0 && spargeFlowFault && eventSeen(RB_RESUME,0,1),"continue blocked");
+    command("P200");advance(1000);
+    check(!brewing && m.speed==0 && b.speed==0 && spargeFlowFault && eventSeen(RB_START,0,1),"start blocked");
+    stop();check(!spargeFlowFault,"explicit reset clears latch");
+    std::cout<<"PASS sparge flow fault state "<<target<<" blocks start and continue\n";
+}
+static void fullCycle(){
+    boot();
+    auto fill=recipe(0,1,180);fill[STEP_WATER]=80;
+    auto mashHeat=recipe(1,2,300);route(mashHeat,70,0,1,0,1,0);mashHeat[STEP_MASH_TEMP]=650;
+    auto mashHold=recipe(2,6,6);route(mashHold,70,0,1,0,1,0);mashHold[STEP_MASH_TEMP]=650;
+    auto spar=sparge(3,60);
+    auto transfer=recipe(4,4,120);route(transfer,220,0,0,1,1,1);
+    auto boilHeat=recipe(5,3,300);route(boilHeat,0,120,0,1,0,1);boilHeat[STEP_BOIL_TEMP]=950;
+    auto hard=recipe(6,7,300);route(hard,0,120,0,1,0,1);
+    auto hold=boil(7,8);
+    auto cool=recipe(8,10,300);route(cool,0,120,0,1,0,1);cool[STEP_BOIL_TEMP]=200;cool[STEP_COOL_VALVE]=1;
+    auto drain=recipe(9,5,120);route(drain,0,220,0,0,0,1);drain[STEP_OUTLET]=1;
+    auto end=recipe(10,8,900);
+    send(fill);accept(0);send(mashHeat);
+    accept(1,150000);
+    check(!brewieWaterFill && !gpio[INLET_1] && controller.mashTarget==65,"fill completion and mash heating request");
+    std::cout<<"PASS autonomous water fill -> mash heat\n";
+    send(mashHold);controller.mashReached=true;advance(3000);accept(2);
+    check(m.speed==70 && b.speed==0 && controller.mashTarget==65,"mash recirculation");
+    send(spar);accept(3,15000);
+    check(spargeOverride,"timed mash -> sparge");
+    send(transfer);accept(4,70000);
+    check(!spargeOverride && !brewieWaterFill && m.speed==220 && b.speed==0,"timed sparge -> mash drain");
+    std::cout<<"PASS mash heat/hold -> sparge -> mash-to-boil transfer\n";
+    send(boilHeat);m.dry=true;advance(3000);accept(5);inBoil();
+    send(hard);controller.boilReached=true;advance(3000);accept(6);
+    check(controller.boilTarget==100,"hard boil target requested");
+    send(hold);controller.boilReached=true;advance(3000);accept(7);inBoil();
+    send(cool);accept(8,15000);
+    check(controller.cooling && controller.boilTarget==20 && valveState[VALVE_COOL] && m.speed==0,"cooling route requested");
+    send(drain);controller.boilReached=true;advance(3000);accept(9);
+    check(valveState[VALVE_OUTLET] && m.speed==0 && b.speed==220 && !controller.cooling,"outlet drain commanded");
+    send(end);b.dry=true;advance(3000);accept(10);
+    check(m.speed==0 && b.speed==0 && !valveState[VALVE_OUTLET],"end step commands stopped");
+    stop();
+    std::cout<<"PASS boil heat/hard boil/hold -> cooling -> drain -> reset\n";
+    check(Serial.tx.find("E007,")==std::string::npos && !spargeFlowFault,"no simulated spurious E007");
+    check(Serial.tx.find("!RB1,")!=std::string::npos,"actual RB1 serial output");
+    std::cout<<"PASS complete simulated cycle ("<<events.size()<<" diagnostic events)\n";
+}
+static void heaterFault(){
+    boot();auto r=recipe(0,6,300);route(r,70,0,1,0,1,0);r[STEP_MASH_TEMP]=650;send(r);accept(0);
+    auto next=boil(1,300);send(next);
+    controller.mashError=true;advance(1200);
+    check(brewiePause && !brewing && safetyShutdown && m.speed==0 && b.speed==0 && controller.mashTarget==0,"fault pauses and shuts commands");
+    check(Serial.tx.find("E007,")!=std::string::npos,"actual status includes E007");
+    stop();std::cout<<"PASS E007 injected flag -> real safety check, pause and notification\n";
+}
+static void recordedRecipe(const char* path){
+    std::ifstream input(path);
+    check(bool(input),"recorded recipe fixture opens");boot();
+    std::string original;
+    int count=0,sparges=0;
+    while(std::getline(input,original)){
+        std::istringstream fields(original);
+        std::string code;fields>>code;check(code=="P103","recorded P103");
+        Recipe r{};for(auto& v:r)check(bool(fields>>v),"21 numeric recipe fields");
+        std::string tail;check(!(fields>>tail),"exact 21 fields");
+        if(count>0){
+            if(spargeOverride){waitState(5);sparges++;}
+            command(original);
+            command("P204");
+        }else command(original);
+        accept(r[0]);
+        for(int i=0;i<21;i++){
+            // Primary 7 and secondary 3 purposely set the boil temperature to 1000.
+            int expected=(i==STEP_BOIL_TEMP && (r[STEP_PRIMARY]==7 || r[STEP_SECONDARY]==3))?1000:r[i];
+            check(brewieStep[i]==expected,"actual recipe field preservation step "+std::to_string(r[0])+" field "+std::to_string(i));
+        }
+        check(spargeOverride==(r[STEP_SECONDARY]==2 && r[STEP_MASH_PUMP]>0),"sparge owner matches input recipe");
+        check(brewieWaterFill==(r[STEP_PRIMARY]==1),"fill owner matches input recipe");
+        if(spargeOverride)check(m.speed==0 && b.speed==0,"sparge initial recipe pump suppression");
+        else{
+            check(m.speed==std::min(220,r[STEP_MASH_PUMP]) && b.speed==std::min(220,r[STEP_BOIL_PUMP]),"effective pump speed matches recipe");
+            if(r[STEP_PRIMARY]!=6 || r[STEP_TIME]!=0){
+                check(valveState[VALVE_MASH_IN]==r[STEP_MASH_INLET] && valveState[VALVE_BOIL_IN]==r[STEP_BOIL_INLET] &&
+                      valveState[VALVE_MASH_RET]==r[STEP_MASH_RETURN] && valveState[VALVE_BOIL_RET]==r[STEP_BOIL_RETURN],"effective valve requests match recorded recipe");
+            }
+        }
+        ++count;
+    }
+    check(count>0,"recorded recipe not empty");
+    stop();std::cout<<"PASS recorded command sequence "<<count<<" steps, "<<sparges<<" active sparge handoffs\n";
+}
+static void boundaryObservation(){
+    boot();auto r=recipe(0,6,300);route(r,70,0,1,0,1,0);r[STEP_MASH_TEMP]=650;send(r);accept(0);
+    send(boil(1,300));
+    // Inject flag before an adjacent requested step handoff. This is a
+    // characterization of inherited behavior, NOT a desired fault policy.
+    // Time the synthetic event immediately before the existing status tick.
+    auto before=Serial.tx.size();
+    controller.mashError=true;
+    command("P204");advance(1200);
+    bool reported=Serial.tx.find("E007,",before)!=std::string::npos;
+    std::cout<<"OBSERVATION transition-adjacent E007 flag: "<<(reported?"reported":"not reported")<<"; manual stop follows\n";
+    stop();
+}
+static void fillInterrupt(){
+    boot();auto r=recipe(0,1,180);r[STEP_WATER]=80;send(r);accept(0);send(boil(1,300));
+    advance(6000);check(gpio[INLET_1] && brewieWaterFill,"active fill inlet");
+    const auto from=events.size();command("P204");accept(1);inBoil();
+    check(indexEvent(RB_TRANSFER_STOP,1,from)<indexEvent(RB_STEP_ACCEPT,1,from),"fill cancelled before boil acceptance");
+    stop();std::cout<<"PASS manual transition during active water filling\n";
+}
+int main(int argc,char** argv){
+    check(argc>=2,"scenario argument");std::string mode=argv[1];
+    if(mode=="full")fullCycle();
+    else if(mode=="transition"){check(argc==4,"transition args");transitionCase(std::atoi(argv[2]),std::atoi(argv[3])!=0);}
+    else if(mode=="fault"){check(argc==3,"fault args");faultCase(std::atoi(argv[2]));}
+    else if(mode=="heater")heaterFault();
+    else if(mode=="fill")fillInterrupt();
+    else if(mode=="recorded"){check(argc==3,"recorded args");recordedRecipe(argv[2]);}
+    else if(mode=="boundary")boundaryObservation();
+    else check(false,"unknown mode");
+    if(const char* path=std::getenv("RB_SIM_TRACE")){
+        // Flush remaining diagnostic queue via the real periodic status writer.
+        advance(8000);
+        std::ofstream out(path,std::ios::binary);out.write(Serial.tx.data(),Serial.tx.size());
+        check(bool(out),"write local synthetic trace");
+    }
+}
