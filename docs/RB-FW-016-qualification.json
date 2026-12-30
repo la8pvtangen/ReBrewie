@@ -1,0 +1,97 @@
+{
+  "qualification": "RB-FW-016",
+  "date": "2026-12-30",
+  "branch": "rabalder/dev",
+  "source_commit": "d9e4d00a6afacf626f25dfcc8a9b1d39eca39d2c",
+  "baseline": {
+    "upstream": "eea949f6c73f2ffba4e056b86cfd1728909ca0ab",
+    "functional": "1b8973f7f2c4dcded133e55bab9f3a1e4628068c",
+    "environment": "459f2ad8f08246c8235f47be2e709cac1da25430"
+  },
+  "disposition": "NO-GO",
+  "physical_installation_authorized": false,
+  "gates": {
+    "native_regressions": "PASS",
+    "asan_ubsan_simulations": "PASS",
+    "bounded_telemetry": "PASS",
+    "local_reproducible_build": "PASS",
+    "intel_hex_integrity": "PASS",
+    "check_byte_algorithm": "BLOCKED_UNVERIFIED",
+    "uart_overflow_during_blocking_valve_move": "BLOCKED_111_BYTES_DROPPED",
+    "historical_51_recipe_replay": "BLOCKED_INPUTS_UNAVAILABLE",
+    "actual_frontend_execution": "NOT_PERFORMED",
+    "physical_verification": "NOT_PERFORMED",
+    "linux_gcc_ci": "PASS",
+    "local_vs_linux_hex_parity": "PASS"
+  },
+  "serial_tests": {
+    "total": 16,
+    "pass": 14,
+    "blocker_cases": [
+      "check-byte",
+      "finite-valve-overflow"
+    ],
+    "asan": true,
+    "ubsan": true,
+    "ring_capacity_usable_bytes": 63,
+    "overflow_dropped_bytes": 111,
+    "ack_latency_ms": 3195,
+    "documented_frontend_ack_timer_ms": 1500,
+    "worst_tested_mandatory_telemetry_bytes": 163,
+    "telemetry_buffer_bytes": 255
+  },
+  "build": {
+    "arduino_cli": "1.2.2",
+    "avr_core": "1.8.6",
+    "avr_gcc": "7.3.0-atmel3.6.1-arduino7",
+    "onewire": "2.3.8",
+    "dallas_temperature": "3.9.0",
+    "fqbn": "arduino:avr:mega:cpu=atmega2560",
+    "header": "B20Plus.h",
+    "independent_clean_builds": 2,
+    "flash_bytes": 45392,
+    "flash_capacity_bytes": 253952,
+    "global_sram_bytes": 2349,
+    "sram_capacity_bytes": 8192,
+    "sram_remaining_bytes": 5843,
+    "hex_sha256": "974436445969dfeba25ea1391c2e8dfc4c15516e9def1d909d17050cc0701007",
+    "matching_local_build_hashes": true,
+    "matching_linux_build_hash": true,
+    "hex_bytes": 127691,
+    "stack_high_water_measured": false
+  },
+  "evidence": {
+    "repository": "C:\\Users\\Kjetil Tangen\\OneDrive - tangen.de\\Privat\\ReBrewie",
+    "archive_expected": "RB-FW-016-evidence.zip",
+    "archive_status": "NOT_FOUND",
+    "searched_paths": [
+      "C:\\Users\\Kjetil Tangen\\Downloads",
+      "C:\\Users\\Kjetil Tangen\\OneDrive - tangen.de\\Privat",
+      "C:\\Users\\Kjetil Tangen\\.codex\\attachments"
+    ],
+    "extraction_path": "C:\\Users\\Kjetil Tangen\\OneDrive - tangen.de\\Privat\\ReBrewie-RB-FW-016-evidence",
+    "extraction_performed": false
+  },
+  "github_actions": [
+    {
+      "workflow": "Rabalder offline regression",
+      "run_id": 52809440020,
+      "url": "https://github.com/la8pvtangen/ReBrewie/actions/runs/52809440020",
+      "status": "success",
+      "head_sha": "d9e4d00a6afacf626f25dfcc8a9b1d39eca39d2c"
+    },
+    {
+      "workflow": "Rabalder B20+ DEV qualification",
+      "run_id": 52809440035,
+      "url": "https://github.com/la8pvtangen/ReBrewie/actions/runs/52809440035",
+      "status": "success",
+      "head_sha": "d9e4d00a6afacf626f25dfcc8a9b1d39eca39d2c"
+    }
+  ],
+  "firmware_package_created": false,
+  "notes": [
+    "The check-byte algorithm was not guessed or enforced.",
+    "No valve timing was shortened and no safety interlock was weakened.",
+    "No generated binary or private historical log was committed."
+  ]
+}

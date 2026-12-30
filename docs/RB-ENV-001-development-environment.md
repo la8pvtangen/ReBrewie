@@ -218,6 +218,7 @@ disabled or rewritten.
 | tests/resume_regression.py | PASS | PASS |
 | tests/diagnostics_regression.py | PASS | PASS |
 | tests/frontend_protocol_replay.py | PASS | PASS |
+| tests/serial_communication_regression.py | — | PASS (14 cases; 2 blockers documented) |
 | tests/pump_driver_simulation.py | PASS | PASS |
 | tests/valve_heater_interlock.py | PASS | PASS |
 | tests/full_brew_simulation.py --sanitize | PASS | PASS |
