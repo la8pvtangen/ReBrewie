@@ -80,17 +80,17 @@
   "github_actions": [
     {
       "workflow": "Rabalder offline regression",
-      "run_id": 52809440020,
-      "url": "https://github.com/la8pvtangen/ReBrewie/actions/runs/52809440020",
+      "run_id": 52861314735,
+      "url": "https://github.com/la8pvtangen/ReBrewie/actions/runs/52861314735",
       "status": "success",
-      "head_sha": "d9e4d00a6afacf626f25dfcc8a9b1d39eca39d2c"
+      "head_sha": "427776c7959ac325003bbc575bce58e2da595b39"
     },
     {
       "workflow": "Rabalder B20+ DEV qualification",
-      "run_id": 52809440035,
-      "url": "https://github.com/la8pvtangen/ReBrewie/actions/runs/52809440035",
+      "run_id": 52861314561,
+      "url": "https://github.com/la8pvtangen/ReBrewie/actions/runs/52861314561",
       "status": "success",
-      "head_sha": "d9e4d00a6afacf626f25dfcc8a9b1d39eca39d2c"
+      "head_sha": "427776c7959ac325003bbc575bce58e2da595b39"
     }
   ],
   "firmware_package_created": false,

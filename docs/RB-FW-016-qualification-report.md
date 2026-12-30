@@ -243,9 +243,9 @@ downloaded CI HEX is 127,691 bytes and has the same SHA-256 as both local
 clean builds. This establishes local/CI artifact parity for this commit:
 
 - Offline regression: run
-  [52809440020](https://github.com/la8pvtangen/ReBrewie/actions/runs/52809440020)
+  [52861314735](https://github.com/la8pvtangen/ReBrewie/actions/runs/52861314735)
 - B20+ DEV compile: run
-  [52809440035](https://github.com/la8pvtangen/ReBrewie/actions/runs/52809440035)
+  [52861314561](https://github.com/la8pvtangen/ReBrewie/actions/runs/52861314561)
 
 The CI compiler install log confirms
 `avr-gcc@7.3.0-atmel3.6.1-arduino7`; the compile/link, Intel HEX checks and
