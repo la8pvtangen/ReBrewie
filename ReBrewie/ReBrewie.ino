@@ -525,6 +525,15 @@ void Step_Change() {
           brewieStepBuffer[go] = 0;
         }
         brewieStepBuffer[0] = -1;
+        // A newly accepted recipe step must not inherit autonomous routing.
+        if (spargeOverride || brewieWaterFill) {
+          mashPump->setPumpSpeed(0);
+          boilPump->setPumpSpeed(0);
+          digitalWrite(INLET_1, LOW);
+          digitalWrite(INLET_2, LOW);
+        }
+        spargeOverride = false;
+        brewieWaterFill = false;
         leftTime = brewieStep[STEP_TIME];
         stepTime = 0;
         brewiePause = false;
