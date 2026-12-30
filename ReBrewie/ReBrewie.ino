@@ -405,6 +405,13 @@ void Brewie_Command_Decode() {
         digitalWrite(POWER_FAN, HIGH);
       } else if (commandNum == 4) {     // Next step
         if (brewieStepRequestFlag == false || lastStep == true) {
+          // Stop autonomous transfer before releasing its ownership.
+          if (spargeOverride || brewieWaterFill) {
+            mashPump->setPumpSpeed(0);
+            boilPump->setPumpSpeed(0);
+            digitalWrite(INLET_1, LOW);
+            digitalWrite(INLET_2, LOW);
+          }
           requestNextStep = true;
           stepActive = false;
           brewieWaterFill = false;
