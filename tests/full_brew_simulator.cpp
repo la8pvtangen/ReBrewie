@@ -368,6 +368,21 @@ static void boundaryFault(int mode){
     check(!thermalFaultLatch && !pendingThermalFaults,"explicit reset clears latch");
     std::cout<<"PASS qualified fault boundary scenario "<<mode<<" -> shutdown, status delivery, reset required\n";
 }
+static void manualThermalFault(){
+    boot();stop();
+    command("P150 650");
+    check(controller.mashTarget==65 && !brewing && powerOn,"powered manual heating setup");
+    const auto offset=Serial.tx.size();
+    controller.mashError=true;
+    advance(1200);
+    check(thermalFaultLatch==2 && !controller.mashTarget && !controller.boilTarget &&
+          !m.speed && !b.speed && brewiePause && !brewing,"manual qualified fault stops output requests");
+    check(Serial.tx.find("E007,",offset)!=std::string::npos,"manual thermal status delivered");
+    command("P150 650");advance(1000);
+    check(!controller.mashTarget,"manual heating restart blocked");
+    stop();
+    std::cout<<"PASS powered manual thermal fault reporting and stop request\n";
+}
 static void fillInterrupt(){
     boot();auto r=recipe(0,1,180);r[STEP_WATER]=80;send(r);accept(0);send(boil(1,300));
     advance(6000);check(gpio[INLET_1] && brewieWaterFill,"active fill inlet");
@@ -381,6 +396,7 @@ int main(int argc,char** argv){
     else if(mode=="transition"){check(argc==4,"transition args");transitionCase(std::atoi(argv[2]),std::atoi(argv[3])!=0);}
     else if(mode=="fault"){check(argc==3,"fault args");faultCase(std::atoi(argv[2]));}
     else if(mode=="heater")heaterFault();
+    else if(mode=="manual-heater")manualThermalFault();
     else if(mode=="fill")fillInterrupt();
     else if(mode=="recorded"){check(argc==3,"recorded args");recordedRecipe(argv[2]);}
     else if(mode=="boundary"){check(argc==3,"boundary mode");boundaryFault(std::atoi(argv[2]));}

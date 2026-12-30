@@ -1691,7 +1691,8 @@ void Safety_Check() {
 // Read already-qualified flags before any recipe commands can reset them.
 // This does not change the driver-level fault qualification.
 void Check_Qualified_Thermal_Faults() {
-  if (!brewing || currStep < 0 || brewiePause) return;
+  // Include powered manual/developer operation; a recipe is not required.
+  if (!powerOn || thermalFaultLatch) return;
   uint8_t faults = 0;
   if (brewie->ReadCoolingError()) faults |= 1;
   if (brewie->ReadMashError()) faults |= 2;
@@ -1704,6 +1705,8 @@ void Check_Qualified_Thermal_Faults() {
   errorNotification = true;
   RBLog(RB_THERMAL_FAULT, faults, requestNextStep, brewieStepRequestFlag, notificationCount);
   // Stop regardless of notification queue capacity or configuration.
+  // The legacy pause routine closes outputs only with a nonnegative recipe step.
+  if (currStep < 0) Close_All_Valves();
   Brewie_Pause();
   requestNextStep = false;
   brewieStepRequestFlag = false;

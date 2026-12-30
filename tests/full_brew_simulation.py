@@ -53,6 +53,7 @@ with tempfile.TemporaryDirectory() as d:
     for state in (3,5):
         subprocess.run([str(exe),"fault",str(state)],check=True)
     subprocess.run([str(exe),"heater"],check=True)
+    subprocess.run([str(exe),"manual-heater"],check=True)
     subprocess.run([str(exe),"fill"],check=True)
     for mode in (0,1,2):
         subprocess.run([str(exe),"boundary",str(mode)],check=True)

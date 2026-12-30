@@ -8,7 +8,7 @@ Reference configuration: B20+ .7 with 4.1.0 frontend / 4.0.1 MCU, reported worki
 
 The inherited ReBrewie status loop skipped safety checks while awaiting the next recipe step. Actual Brewie.cpp temperature-target operations also clear the heater-error flags. RB-FW-010 simulated an already-qualified E007 at a recipe boundary and observed that it never appeared in the status frame. Notification capacity and enable state were additional possible barriers to reporting/shutdown.
 
-The DEV candidate reads already-qualified flags during active recipe execution before accepting serial commands or changing recipe steps. All three are sampled before requesting the existing pause/output shutdown. A qualified fault remains latched until the existing explicit reset, independently of notification capacity or enable state, and its status code remains pending until the status writer reports the write completed. The existing four-notification status limit is retained. A full normal notification queue delays but does not intentionally discard a thermal report. An explicit reset, power cycle, or unverified frontend behavior still limits end-to-end report delivery. The status field is the existing E006/E007/E008 field, not a new protocol.
+The DEV candidate reads already-qualified flags during powered operation (including manual heating outside a recipe) before accepting serial commands or changing recipe steps. All three are sampled before requesting the existing pause/output shutdown. A qualified fault remains latched until the existing explicit reset, independently of notification capacity or enable state, and its status code remains pending until the status writer reports the write completed. The existing four-notification status limit is retained. A full normal notification queue delays but does not intentionally discard a thermal report. An explicit reset, power cycle, or unverified frontend behavior still limits end-to-end report delivery. The status field is the existing E006/E007/E008 field, not a new protocol.
 
 No fault qualification threshold, control-loop algorithm, valve/pump driver, or physical safety mechanism is modified. This changes recovery policy: ordinary Start/Continue/direct P1 commands no longer release this thermal latch; explicit reset is required. This is intentionally more conservative than the inherited Continue behavior, and must not be interpreted as eliminating a nuisance E007. Real UI interpretation and real heater shutoff have not been verified. In particular setTemperatures(0,0) requests both heaters off; a simulated command is not measured relay output. Neither reduced sensitivity, automatic acknowledgement, nor warning suppression is implemented.
 
@@ -28,12 +28,12 @@ Diagnostics remain bounded and tied to a successfully written regular status fra
 Host ASan/UBSan full-cycle tests:
 - complete 11-step simulated brew, 96 ordered RB1 events.
 - six manual/timed transition cases, two sparge flow fault latches and fill interruption.
-- active E007 qualification input causes pause/output stop and report.
+- active recipe and powered manual E007 qualification inputs cause pause/output stop requests and report.
 - manual and timed recipe-boundary faults cancel the transition.
 - simultaneous E006/E007/E008 with normal queue full and notifications disabled; all status reports appear, with existing queued messages retained.
 - Start, Continue and direct pump command blocked while thermal fault latched; explicit reset clears latch.
 
-All six existing standalone test scripts passed locally. The real pump driver additionally ran on the host against mocked SPI, GPIO, time, tachometer, current and valve request interfaces.
+All six existing standalone test scripts passed locally. Historical input replay additionally passed 20 and 31 recorded recipe commands, respectively (51 total), without publishing private raw logs. The real pump driver additionally ran on the host against mocked SPI, GPIO, time, tachometer, current and valve request interfaces.
 
 ## Pump driver findings (unchanged inherited code)
 
