@@ -1,0 +1,74 @@
+name: Rabalder B20+ DEV qualification
+
+on:
+  push:
+    branches:
+      - rabalder/dev
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Checkout development firmware
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Run host regression gates
+        run: |
+          python3 tests/sparge_regression.py
+          python3 tests/transition_regression.py
+      - name: Set up Arduino CLI
+        uses: arduino/setup-arduino-cli@v2.0.0
+        with:
+          version: "1.2.2"
+      - name: Install pinned AVR core and libraries
+        run: |
+          arduino-cli core update-index
+          arduino-cli core install arduino:avr@1.8.6
+          arduino-cli lib update-index
+          arduino-cli lib install "OneWire@2.3.8" "DallasTemperature@3.9.0"
+      - name: Compile B20+ (no upload)
+        run: |
+          git merge-base --is-ancestor eea949f6c73f2ffba4e056b86cfd1728909ca0ab HEAD
+          grep -F '#include "B20Plus.h"' ReBrewie/ReBrewie.ino
+          arduino-cli compile --fqbn arduino:avr:mega:cpu=atmega2560 --output-dir build ReBrewie
+          test -s build/ReBrewie.ino.hex
+      - name: Record build and validate Intel HEX
+        run: |
+          mkdir -p artifact
+          cp build/ReBrewie.ino.hex artifact/Rabalder-B20Plus-DEV-unvalidated.hex
+          python3 - <<'PY'
+          from pathlib import Path
+          import hashlib
+          p = Path("artifact/Rabalder-B20Plus-DEV-unvalidated.hex")
+          records = p.read_text().splitlines()
+          assert records and records[-1].strip() == ":00000001FF"
+          for line in records:
+              assert line.startswith(":")
+              raw = bytes.fromhex(line[1:])
+              assert len(raw) == raw[0] + 5 and sum(raw) % 256 == 0
+          print("Intel HEX checksums: valid")
+          print("SHA256:", hashlib.sha256(p.read_bytes()).hexdigest())
+          PY
+          {
+            echo "Offline build for binary analysis only; not validated on hardware."
+            echo "Upstream ancestor: eea949f6c73f2ffba4e056b86cfd1728909ca0ab"
+            echo "Workflow commit: $(git rev-parse HEAD)"
+            arduino-cli version
+            arduino-cli core list
+            arduino-cli lib list
+            sha256sum artifact/Rabalder-B20Plus-DEV-unvalidated.hex
+          } | tee artifact/build-manifest.txt
+      - name: Archive HEX and build manifest
+        uses: actions/upload-artifact@v4
+        with:
+          name: Rabalder-B20Plus-DEV-offline-build
+          path: artifact/
+          if-no-files-found: error
+          retention-days: 7
