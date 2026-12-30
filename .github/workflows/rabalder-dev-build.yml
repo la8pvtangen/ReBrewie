@@ -24,6 +24,7 @@ jobs:
           python3 tests/sparge_regression.py
           python3 tests/transition_regression.py
           python3 tests/recipe_preservation.py
+          python3 tests/resume_regression.py
       - name: Set up Arduino CLI
         uses: arduino/setup-arduino-cli@v2.0.0
         with:
