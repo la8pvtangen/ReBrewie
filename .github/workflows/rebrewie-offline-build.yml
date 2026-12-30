@@ -20,6 +20,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 0
       - name: Set up Arduino CLI
         uses: arduino/setup-arduino-cli@v2.0.0
         with:
@@ -29,9 +30,10 @@ jobs:
           arduino-cli core update-index
           arduino-cli core install arduino:avr@1.8.6
           arduino-cli lib update-index
-          arduino-cli lib install "OneWire@2.3.8" "DallasTemperature@3.11.0"
+          arduino-cli lib install "OneWire@2.3.8" "DallasTemperature@3.9.0"
       - name: Compile B20+ (no upload)
         run: |
+          git diff --exit-code eea949f6c73f2ffba4e056b86cfd1728909ca0ab -- ReBrewie
           grep -F '#include "B20Plus.h"' ReBrewie/ReBrewie.ino
           arduino-cli compile --fqbn arduino:avr:mega:cpu=atmega2560 --output-dir build ReBrewie
           test -s build/ReBrewie.ino.hex
@@ -54,8 +56,8 @@ jobs:
           PY
           {
             echo "Offline build for binary analysis only; not validated on hardware."
-            echo "Firmware source tree:"
-            git log -1 --format=%H -- ReBrewie
+            echo "Verified source baseline: eea949f6c73f2ffba4e056b86cfd1728909ca0ab"
+            echo "Workflow commit: $(git rev-parse HEAD)"
             arduino-cli version
             arduino-cli core list
             arduino-cli lib list
