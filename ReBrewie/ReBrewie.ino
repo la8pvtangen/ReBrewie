@@ -562,6 +562,13 @@ void Step_Change() {
 void Process_Step() {
   // Skip steps if they seem to be of no practical use
   bool zeroTimeStep = false;
+  // Autonomous routing modifies local actuator requests, not recipe data.
+  int16_t effective_STEP_MASH_PUMP = brewieStep[STEP_MASH_PUMP];
+  int16_t effective_STEP_BOIL_PUMP = brewieStep[STEP_BOIL_PUMP];
+  int16_t effective_STEP_MASH_INLET = brewieStep[STEP_MASH_INLET];
+  int16_t effective_STEP_BOIL_RETURN = brewieStep[STEP_BOIL_RETURN];
+  int16_t effective_STEP_MASH_RETURN = brewieStep[STEP_MASH_RETURN];
+  int16_t effective_STEP_BOIL_INLET = brewieStep[STEP_BOIL_INLET];
   currStep = brewieStep[0];
 
   float mashSetTemp = (float)brewieStep[STEP_MASH_TEMP]/10.0;
@@ -623,16 +630,16 @@ void Process_Step() {
     case 1: // Unknown!
       break;
     case 2: // Sparge and Water Calibration (Same as P205?)
-      if (brewieStep[STEP_MASH_PUMP] > 0) {
+      if (effective_STEP_MASH_PUMP > 0) {
         spargeOverride = true;
-        spargePumpSpeed = brewieStep[STEP_MASH_PUMP];
+        spargePumpSpeed = effective_STEP_MASH_PUMP;
         // Override sparge valve and pump settings since they change on their own
-        brewieStep[STEP_MASH_PUMP] = 0;
-        brewieStep[STEP_BOIL_PUMP] = 0;
-        brewieStep[STEP_MASH_INLET] = 0;
-        brewieStep[STEP_BOIL_RETURN] = 0;
-        brewieStep[STEP_MASH_RETURN] = 0;
-        brewieStep[STEP_BOIL_INLET] = 0;
+        effective_STEP_MASH_PUMP = 0;
+        effective_STEP_BOIL_PUMP = 0;
+        effective_STEP_MASH_INLET = 0;
+        effective_STEP_BOIL_RETURN = 0;
+        effective_STEP_MASH_RETURN = 0;
+        effective_STEP_BOIL_INLET = 0;
       }
       break;
     case 3: // Hop Additions (the valve dance?)
@@ -662,10 +669,10 @@ void Process_Step() {
   }
 
   // Turn off pumps during valve setup
-  if (brewieStep[STEP_MASH_RETURN] == 0) {
+  if (effective_STEP_MASH_RETURN == 0) {
     mashPump->setPumpSpeed(0);
   }
-  if (brewieStep[STEP_BOIL_RETURN] == 0) {
+  if (effective_STEP_BOIL_RETURN == 0) {
     boilPump->setPumpSpeed(0);
   } else if (brewieStep[STEP_COOL_VALVE] == 1) {
     boilPump->setPumpSpeed(40);
@@ -674,10 +681,10 @@ void Process_Step() {
   // Process valves, but no need to if the step is useless (mainly opening hop valves for no reason)
   if (zeroTimeStep == false) {
     // Valves
-    setValve(VALVE_MASH_RET, brewieStep[STEP_MASH_RETURN]);
-    setValve(VALVE_BOIL_RET, brewieStep[STEP_BOIL_RETURN]);
-    setValve(VALVE_MASH_IN, brewieStep[STEP_MASH_INLET]);
-    setValve(VALVE_BOIL_IN, brewieStep[STEP_BOIL_INLET]);
+    setValve(VALVE_MASH_RET, effective_STEP_MASH_RETURN);
+    setValve(VALVE_BOIL_RET, effective_STEP_BOIL_RETURN);
+    setValve(VALVE_MASH_IN, effective_STEP_MASH_INLET);
+    setValve(VALVE_BOIL_IN, effective_STEP_BOIL_INLET);
     setValve(VALVE_COOL, brewieStep[STEP_COOL_VALVE]);
     setValve(VALVE_HOP_1, brewieStep[STEP_HOP_1]);
     setValve(VALVE_HOP_2, brewieStep[STEP_HOP_2]);
@@ -686,8 +693,8 @@ void Process_Step() {
     setValve(VALVE_OUTLET, brewieStep[STEP_OUTLET]); 
   }
 
-  mashPump->setPumpSpeed(brewieStep[STEP_MASH_PUMP]);
-  boilPump->setPumpSpeed(brewieStep[STEP_BOIL_PUMP]);
+  mashPump->setPumpSpeed(effective_STEP_MASH_PUMP);
+  boilPump->setPumpSpeed(effective_STEP_BOIL_PUMP);
 
   // Turn on water, for automatic cleaning
   if (brewieStep[STEP_WATER] == 0) {
