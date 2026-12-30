@@ -12,8 +12,9 @@ Latest qualified functional baseline: `1b8973f7f2c4dcded133e55bab9f3a1e4628068c`
 recipe validation and telemetry changes compile and pass the native regression
 suite, but two mandatory serial gates remain unresolved:
 
-1. A bad or corrupted check byte is still accepted. The 4.1.0 check-byte
-   algorithm could not be verified from repository evidence, so no guessed
+1. A bad or corrupted check byte is still accepted. Static analysis proves the
+   4.1.0 frontend uses an 8-bit table lookup, but the exact table-independent
+   implementation could not be reconstructed and verified, so no guessed
    checksum was added or enforced.
 2. Synchronous valve movement prevents the main loop from servicing UART RX.
    The test's 63-byte usable AVR receive ring dropped 111 bytes during three
@@ -88,10 +89,18 @@ The same documentation reports that retries reuse the packet ID and payload
 and that reconnect occurs after repeated ACK timeouts. This was source/binary
 inspection evidence, not execution of the frontend or raw UART capture.
 
-The check-byte calculation remains **unverified**. The receiver deliberately
-does not enforce an invented checksum. Tests send different check-byte values
-and confirm they are accepted, which is an explicit release blocker rather
-than a passing integrity gate.
+The exact check-byte calculation remains **unverified**. Static disassembly of
+the supplied 4.1.0 ARM executable identifies an 8-bit table lookup used by
+`SerialParser::sendData()`: the payload is converted to UTF-8, each low byte
+indexes a table after XOR-ing the accumulated state, and the result is appended
+as the check byte before `*`. The source and binary evidence identify the
+algorithm family, but do not provide enough provenance to reconstruct or verify
+the table independently for a firmware-side implementation. Raw `send data`
+frames in the historical logs confirm that the check is a frame-specific byte
+and that P204 also carries a check byte. The receiver deliberately does not
+enforce an invented value. Tests send different check-byte values and confirm
+they are accepted, which is an explicit release blocker rather than a passing
+integrity gate.
 
 Validated command forms include:
 
@@ -183,24 +192,32 @@ that buffering/retry logic alone resolves the risk.
 ## WP6 — Frontend compatibility
 
 The synthetic 11-stage brewing cycle and existing command/recipe tests pass.
-Prior RB-FW documentation records 51 historical P103 cases from private logs,
-but those raw logs are not in the repository and were not available to rerun.
-The user-requested `RB-FW-016-evidence.zip` was not found in Downloads, the
-existing `Privat` project directory or `.codex\attachments`. The original
-4.1.0 executable and raw packet captures were also unavailable in this
-workspace. Therefore no actual 4.1.0 frontend execution or replay of those
-51 historical raw commands is claimed.
+The user-provided evidence archive is now available and was extracted outside
+the Git worktree. It contains the actual 4.1.0 ARM frontend executable,
+multiple MCU HEX images and ten brew logs. All 15 listed non-ZIP evidence
+files pass the archive's SHA-256 manifest. The exact ARM binary fingerprint,
+prefix dispatch instructions, debug-only return path and 15-second RX timer
+instructions pass the existing replay test. The 2026-12-29 and 2026-10-24
+logs replay through the 4.1.0 protocol model and the real-pump/real-valve
+firmware harness:
+
+- 20-step 2026-12-29 sequence: PASS, with 39 injected duplicate P103 frames
+  in the retry variant.
+- 31-step 2026-10-24 sequence: PASS, with 61 injected duplicate P103 frames
+  in the retry variant.
+
+This is source/binary inspection and host replay, not execution of the Qt
+frontend or a raw UART integration. The replay was not a physical hardware
+test and it does not claim actual frontend execution.
 
 The evidence archive search resolved these paths:
 
 - Repository: `C:\Users\Kjetil Tangen\OneDrive - tangen.de\Privat\ReBrewie`
-- Searched Downloads: `C:\Users\Kjetil Tangen\Downloads`
-- Searched project parent: `C:\Users\Kjetil Tangen\OneDrive - tangen.de\Privat`
-- Searched attachments: `C:\Users\Kjetil Tangen\.codex\attachments`
-- Archive: **not found**
-- Extraction directory: **not created**. The intended sibling location
-  `C:\Users\Kjetil Tangen\OneDrive - tangen.de\Privat\ReBrewie-RB-FW-016-evidence`
-  does not exist. No repository or environment was relocated.
+- Archive: `C:\Users\Kjetil Tangen\OneDrive - tangen.de\Privat\ReBrewie-RB-FW-016-evidence\RB-FW-016-evidence.zip`
+- Archive SHA-256: `7CCF71E7880EE1EBCBFD310653BCB71460AAFF47A1CCF406040BF8DCC2850BFD`
+- Extracted evidence: `C:\Users\Kjetil Tangen\OneDrive - tangen.de\Privat\ReBrewie-RB-FW-016-evidence`
+- Evidence extraction is outside the Git worktree; no evidence files or private
+  logs were copied into or committed to the repository.
 
 ## WP7 — Build and regression results
 
@@ -244,7 +261,7 @@ firmware was available or substituted.
 | Local reproducible pinned AVR builds and HEX integrity | PASS |
 | Original protocol check-byte compatibility | **BLOCKED** |
 | UART loss and ACK timing during blocking valve movement | **BLOCKED** |
-| Historical 51-command replay in this run | **BLOCKED** — private inputs unavailable |
+| Historical 51-command replay | PASS — 20-step and 31-step host replay |
 | Actual frontend execution / physical verification | NOT PERFORMED |
 | Linux GCC compile, link, HEX validation and complete CI regression | PASS |
 | Local-vs-Linux HEX SHA-256 parity | PASS — identical to both local builds |
@@ -253,5 +270,5 @@ firmware was available or substituted.
 release qualified. The evidence needed to revisit this disposition includes
 the original check-byte specification or trusted raw packet evidence, a
 qualified correction for RX loss/ACK delay without reducing physical valve
-timing or weakening safety interlocks, and the missing historical fixture
-archive. Offline qualification would still not authorize physical installation.
+timing or weakening safety interlocks. Offline qualification would still not
+authorize physical installation.

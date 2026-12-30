@@ -18,8 +18,8 @@
     "intel_hex_integrity": "PASS",
     "check_byte_algorithm": "BLOCKED_UNVERIFIED",
     "uart_overflow_during_blocking_valve_move": "BLOCKED_111_BYTES_DROPPED",
-    "historical_51_recipe_replay": "BLOCKED_INPUTS_UNAVAILABLE",
-    "actual_frontend_execution": "NOT_PERFORMED",
+    "historical_51_recipe_replay": "PASS_HOST_REPLAY",
+    "actual_frontend_execution": "NOT_PERFORMED_STATIC_ANALYSIS_ONLY",
     "physical_verification": "NOT_PERFORMED",
     "linux_gcc_ci": "PASS",
     "local_vs_linux_hex_parity": "PASS"
@@ -62,15 +62,20 @@
   },
   "evidence": {
     "repository": "C:\\Users\\Kjetil Tangen\\OneDrive - tangen.de\\Privat\\ReBrewie",
-    "archive_expected": "RB-FW-016-evidence.zip",
-    "archive_status": "NOT_FOUND",
-    "searched_paths": [
-      "C:\\Users\\Kjetil Tangen\\Downloads",
-      "C:\\Users\\Kjetil Tangen\\OneDrive - tangen.de\\Privat",
-      "C:\\Users\\Kjetil Tangen\\.codex\\attachments"
-    ],
+    "archive_path": "C:\\Users\\Kjetil Tangen\\OneDrive - tangen.de\\Privat\\ReBrewie-RB-FW-016-evidence\\RB-FW-016-evidence.zip",
+    "archive_sha256": "7CCF71E7880EE1EBCBFD310653BCB71460AAFF47A1CCF406040BF8DCC2850BFD",
+    "archive_status": "FOUND_AND_HASH_VERIFIED",
     "extraction_path": "C:\\Users\\Kjetil Tangen\\OneDrive - tangen.de\\Privat\\ReBrewie-RB-FW-016-evidence",
-    "extraction_performed": false
+    "extraction_performed": true,
+    "outside_git_worktree": true,
+    "listed_evidence_sha256_manifest_verified": true,
+    "arm_frontend_sha256": "d63680c8575529c9774a25f368897e68f7e135486acf3cf49654269df36aec5e",
+    "arm_frontend_binary_fingerprint": "PASS",
+    "historical_replay": {
+      "20261229_145926": "PASS_20_STEPS",
+      "20261024_091027": "PASS_31_STEPS",
+      "duplicate_p103_stress": "PASS"
+    }
   },
   "github_actions": [
     {
