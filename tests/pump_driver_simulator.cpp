@@ -55,18 +55,28 @@ int main(){
     assert(!speed[1]&&!boil.isRunning());
     std::cout<<"PASS dry-run retry characterized; explicit stop prevents subsequent retries\n";
     // Existing pump-out algorithm can modify both pumps' shared return valves.
-    boil.setPumpOut();boil.setPumpSpeed(120);
+    boil.setPumpSpeed(120);boil.setPumpOut();
     bool pinched=false,terminal=false;
     for(int i=0;i<60;i++){
         tick(boil,boilTicks,0,0);
         if(valveState[VALVE_BOIL_RET]==VALVE_PINCH_ANGLE && valveState[VALVE_MASH_RET]==VALVE_PINCH_ANGLE)pinched=true;
         if(pinched && boil.pumpIsDry() && valveState[VALVE_BOIL_RET]==VALVE_CLOSE && valveState[VALVE_MASH_RET]==VALVE_CLOSE){
             terminal=true;
+            assert(!speed[1]&&!boil.isRunning());
             std::cout<<"OBSERVATION pump-out terminal dry flag: DAC remains "<<(speed[1]?"nonzero":"zero")<<"; running="<<boil.isRunning()<<"\n";
             break;
         }
     }
     assert(pinched&&terminal);
+    for(int i=0;i<25;i++)tick(boil,boilTicks,0,0);
+    assert(!speed[1]&&!boil.isRunning()&&boil.pumpIsDry());
+    // An ordinary speed command after an armed pump-out cancels the mode.
+    boil.setPumpSpeed(120);boil.setPumpOut();
+    boil.setPumpSpeed(100);
+    const auto at=valveRequests.size();
+    for(int i=0;i<40;i++)tick(boil,boilTicks,70,0);
+    assert(valveRequests.size()==at);
+    std::cout<<"PASS terminal latch stays stopped and ordinary command cancels pump-out routing\n";
     boil.setPumpSpeed(0);
     assert(!speed[1]&&!boil.isRunning());
     std::cout<<"PASS pump-out shared return routing observed; explicit stop verified\n";

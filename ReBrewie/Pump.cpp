@@ -115,6 +115,11 @@ void Pump::Pump_Speed_Control(float current) {
             _pumpDiag = 1;
           }
           if (_pumpCount > 20 || _dryRun > 5) {
+            // Terminal pump-out: stop the DAC before closing the return
+            // valves. Preserve the dry flag for the recipe scheduler, but
+            // don't allow an automatic restart while awaiting a new step.
+            _stopPump();
+            _pumpEnable = false;
             _pumpState = 0;
             _pumpCount = 0;
             _pumpDry = true;
@@ -164,6 +169,9 @@ void Pump::Pump_Speed_Control(float current) {
 }
 
 void Pump::setPumpSpeed(uint8_t pumpSpeed) {
+  // A new external command always starts in ordinary mode. Only a pump-out
+  // recipe explicitly arms the special routing after its final speed command.
+  _pumpOut = false;
   if (pumpSpeed > 220) {
     pumpSpeed = 220;
   }
@@ -291,3 +299,4 @@ bool Pump::pumpIsClogged() {
 void Pump::pumpFlowReset() {
   _pumpFlow = 0;
 }
+

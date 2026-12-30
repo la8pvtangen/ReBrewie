@@ -426,7 +426,7 @@ void Brewie_Command_Decode() {
         digitalWrite(POWER_FAN, HIGH);
         brewie->Start();
         EnableNotifications(true);
-        RBLog(RB_IDENTITY, 11, mcuVersion, (RB_BUILD_ID >> 16), RB_BUILD_ID & 0xFFFF);
+        RBLog(RB_IDENTITY, 12, mcuVersion, (RB_BUILD_ID >> 16), RB_BUILD_ID & 0xFFFF);
         RBLog(RB_START, 1, 0);
         }
       } else if (commandNum == 1) {     // Pause
@@ -463,6 +463,14 @@ void Brewie_Command_Decode() {
             digitalWrite(INLET_1, LOW);
             digitalWrite(INLET_2, LOW);
             RBLog(RB_TRANSFER_STOP, 1, spargeOverride, brewieWaterFill);
+          } else if (currStep >= 0 && (brewieStep[STEP_PRIMARY] == 4 || brewieStep[STEP_PRIMARY] == 5)) {
+            // Manual departure from pump-out cancels both output commands
+            // even if the successor recipe has not arrived yet.
+            mashPump->setPumpSpeed(0);
+            boilPump->setPumpSpeed(0);
+            digitalWrite(INLET_1, LOW);
+            digitalWrite(INLET_2, LOW);
+            RBLog(RB_TRANSFER_STOP, 4);
           }
           requestNextStep = true;
           stepActive = false;
@@ -654,11 +662,9 @@ void Process_Step() {
       break;
     case 3: // Boil Temp
       break;
-    case 4: // Mash Pump Empty
-      mashPump->setPumpOut();
+    case 4: // Mash Pump Empty (armed after final speed assignment)
       break;
-    case 5: // Boil Pump Empty
-      boilPump->setPumpOut();
+    case 5: // Boil Pump Empty (armed after final speed assignment)
       break;
     case 6: // Run for time
       // If boil step, circulate to prevent scorching
@@ -756,6 +762,15 @@ void Process_Step() {
 
   mashPump->setPumpSpeed(effective_STEP_MASH_PUMP);
   boilPump->setPumpSpeed(effective_STEP_BOIL_PUMP);
+  uint8_t pumpOutMode = 0;
+  if (brewieStep[STEP_PRIMARY] == 4 && effective_STEP_MASH_PUMP > 0) {
+    mashPump->setPumpOut();
+    pumpOutMode = 1;
+  } else if (brewieStep[STEP_PRIMARY] == 5 && effective_STEP_BOIL_PUMP > 0) {
+    boilPump->setPumpOut();
+    pumpOutMode = 2;
+  }
+  RBLog(RB_PUMP_MODE, pumpOutMode, effective_STEP_MASH_PUMP, effective_STEP_BOIL_PUMP);
   RBLog(zeroTimeStep ? RB_VALVES_SKIPPED : RB_EFFECTIVE_VALVES,
         effective_STEP_MASH_INLET, effective_STEP_BOIL_RETURN,
         effective_STEP_MASH_RETURN, effective_STEP_BOIL_INLET);
@@ -1760,8 +1775,16 @@ void Brewie_Status() {
     brewie->Temperature_Average();
     Check_Qualified_Thermal_Faults();
     
+    const bool rbMashWasDry = mashPump->pumpIsDry();
+    const bool rbBoilWasDry = boilPump->pumpIsDry();
     mashPump->Pump_Speed_Control(mashPumpA);
     boilPump->Pump_Speed_Control(boilPumpA);
+    if (!rbMashWasDry && mashPump->pumpIsDry()) {
+      RBLog(RB_PUMP_DRY, 1, mashPump->isRunning(), mashPump->pumpDiag());
+    }
+    if (!rbBoilWasDry && boilPump->pumpIsDry()) {
+      RBLog(RB_PUMP_DRY, 2, boilPump->isRunning(), boilPump->pumpDiag());
+    }
 
     // Water Inlet functionality - Prevent Overflows
     if (brewing) {
@@ -1948,7 +1971,7 @@ void Initialize_2560() {
   digitalWrite(DRAIN_LIGHT, LOW);
   
   Serial.begin(115200);
-  RBLog(RB_IDENTITY, 11, mcuVersion, (RB_BUILD_ID >> 16), RB_BUILD_ID & 0xFFFF);
+  RBLog(RB_IDENTITY, 12, mcuVersion, (RB_BUILD_ID >> 16), RB_BUILD_ID & 0xFFFF);
   DDRE |= 0x02;
   PORTE &= ~0x02;
 

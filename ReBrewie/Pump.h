@@ -10,6 +10,7 @@ class Pump {
     void Pump_Speed_Control(float current);
     void setPumpSpeed(uint8_t pumpSpeed);
     void writeDAC();
+    // Arm special routing after setPumpSpeed(nonzero), only for a pump-out recipe.
     void setPumpOut();
     float pumpTach();
     uint8_t pumpDiag();
@@ -56,3 +57,4 @@ class Pump {
 };
 
 #endif
+

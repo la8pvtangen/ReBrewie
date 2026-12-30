@@ -19,6 +19,9 @@
 #include "B20Plus.h"
 #include "Valves.h"
 #include "RabalderDiagnostics.h"
+#ifdef RB_REAL_PUMP
+#include "Pump.h"
+#endif
 
 static uint32_t clockMs=0;
 uint32_t millis(){return clockMs;}
@@ -28,7 +31,26 @@ uint8_t valveError[10]={};
 uint8_t valveState[10]={};
 void digitalWrite(int p,int v){assert(p>=0 && p<128);gpio[p]=v;}
 int digitalRead(int p){assert(p>=0 && p<128);return gpio[p];}
-bool setValve(uint8_t p,uint8_t v){assert(p<10);valveState[p]=v;return true;}
+#ifdef RB_REAL_PUMP
+// Actual production channel assignment: mash=1, boil=0 (Initialize_2560).
+static unsigned dacSpeed[2]={};
+uint8_t PORTH=0;
+struct OutputRequest {uint32_t ms;uint8_t valve,value;unsigned mash,boil;};
+static std::vector<OutputRequest> valveRequests;
+static uint16_t spiWord; static unsigned spiBytes;
+MockSPI SPI;
+void pinMode(int,int){}
+void MockSPI::beginTransaction(SPISettings){spiWord=0;spiBytes=0;}
+uint8_t MockSPI::transfer(uint8_t n){assert(gpio[SPEED_CTRL_CS]==LOW);spiWord=(spiWord<<8)|n;spiBytes++;return 0;}
+void MockSPI::endTransaction(){assert(spiBytes==2 && gpio[SPEED_CTRL_CS]==HIGH);dacSpeed[(spiWord>>15)&1]=(spiWord>>4)&255;}
+#endif
+bool setValve(uint8_t p,uint8_t v){
+    assert(p<10);
+#ifdef RB_REAL_PUMP
+    valveRequests.push_back({millis(),p,v,dacSpeed[1],dacSpeed[0]});
+#endif
+    valveState[p]=v;return true;
+}
 char* dtostrf(double v,signed char width,unsigned char prec,char* p){
     // Mock Arduino formatting; important control/state paths use the real code.
     std::snprintf(p,32,"%*.*f",int(width),int(prec),v);return p;
@@ -48,12 +70,40 @@ struct SerialPort {
     template<class T> void println(T v){print(v);tx+="\r\n";}
 } Serial;
 
+#ifdef RB_REAL_PUMP
+// All controller calls dispatch directly to real Pump.cpp through a Pump*.
+// Only synthetic physical inputs and passive DAC inspection live in this fixture.
+// Static storage deliberately initializes driver state; heap startup is separate.
+struct PumpFixture : Pump {
+    unsigned& speed;
+    bool dry=false,flowEnabled=true,zeroTach=false;
+    volatile uint8_t ticks=0;
+    unsigned fractionalTicks=0;
+    PumpFixture(uint8_t pin,bool channel):Pump(pin,channel),speed(dacSpeed[channel]){pumpTicks=&ticks;}
+    void evolve(uint32_t ms){
+        if(!speed || zeroTach)return;
+        // Wet or dry, the impeller can rotate. Low-flow case supplies a small
+        // tach count rather than zero; separate zero-tach case detects clog.
+        fractionalTicks+=ms*(flowEnabled?125:1);
+        unsigned n=fractionalTicks/1000;fractionalTicks%=1000;
+        assert(unsigned(ticks)+n<=255);
+        ticks+=n;
+    }
+    float current() const {
+        if(!speed || dry)return 0;
+        // Synthetic wet current above the driver's expected-current curve.
+        const float x=speed;
+        return 0.007155f*x*x-0.346564f*x+28.425309f+35;
+    }
+};
+static PumpFixture m(MASH_PUMP,true),b(BOIL_PUMP,false);
+#else
 struct Pump {
     int speed=0;
     bool dry=false,clogged=false,out=false,flowEnabled=true;
     double flow=0,total=0;
     unsigned calibrations=0;
-    void setPumpSpeed(uint8_t n){speed=std::min<int>(n,220);dry=false;clogged=false;if(!speed)out=false;else total=0;}
+    void setPumpSpeed(uint8_t n){speed=std::min<int>(n,220);dry=false;clogged=false;out=false;if(speed)total=0;}
     void setPumpOut(){out=true;}
     void pumpFlowReset(){flow=0;total=0;}
     uint16_t pumpFlow(){return uint16_t(std::fmod(flow,65536));}
@@ -67,6 +117,7 @@ struct Pump {
     void Pump_Speed_Control(float){}
     void evolve(uint32_t ms){if(speed>0 && flowEnabled && !dry){flow+=ms*.125;total+=ms*.125;}}
 } m,b;
+#endif
 struct Brewie {
     float mashTarget=0,boilTarget=0,boilingPoint=100;
     bool cooling=false,mashReached=false,boilReached=false,mashError=false,boilError=false,coolingError=false;
@@ -137,6 +188,9 @@ static void advance(uint32_t ms){
         if(waterFlow && gpio[INLET_1]) massRaw+=0.035*dt; // synthetic 0.35 L/s at scale 100
         massSensor=uint16_t(massRaw);
         m.evolve(dt);b.evolve(dt);
+#ifdef RB_REAL_PUMP
+        mashPumpA=m.current();boilPumpA=b.current();
+#endif
         loop();
     }
 }
@@ -270,7 +324,13 @@ static void fullCycle(){
     send(transfer);accept(4,70000);
     check(!spargeOverride && !brewieWaterFill && m.speed==220 && b.speed==0,"timed sparge -> mash drain");
     std::cout<<"PASS mash heat/hold -> sparge -> mash-to-boil transfer\n";
-    send(boilHeat);m.dry=true;advance(3000);accept(5);inBoil();
+    send(boilHeat);m.dry=true;
+#ifdef RB_REAL_PUMP
+    accept(5,65000);m.dry=false;
+#else
+    advance(3000);accept(5);
+#endif
+    inBoil();
     send(hard);controller.boilReached=true;advance(3000);accept(6);
     check(controller.boilTarget==100,"hard boil target requested");
     send(hold);controller.boilReached=true;advance(3000);accept(7);inBoil();
@@ -278,7 +338,12 @@ static void fullCycle(){
     check(controller.cooling && controller.boilTarget==20 && valveState[VALVE_COOL] && m.speed==0,"cooling route requested");
     send(drain);controller.boilReached=true;advance(3000);accept(9);
     check(valveState[VALVE_OUTLET] && m.speed==0 && b.speed==220 && !controller.cooling,"outlet drain commanded");
-    send(end);b.dry=true;advance(3000);accept(10);
+    send(end);b.dry=true;
+#ifdef RB_REAL_PUMP
+    accept(10,65000);b.dry=false;
+#else
+    advance(3000);accept(10);
+#endif
     check(m.speed==0 && b.speed==0 && !valveState[VALVE_OUTLET],"end step commands stopped");
     stop();
     std::cout<<"PASS boil heat/hard boil/hold -> cooling -> drain -> reset\n";
@@ -315,6 +380,11 @@ static void recordedRecipe(const char* path){
             int expected=(i==STEP_BOIL_TEMP && (r[STEP_PRIMARY]==7 || r[STEP_SECONDARY]==3))?1000:r[i];
             check(brewieStep[i]==expected,"actual recipe field preservation step "+std::to_string(r[0])+" field "+std::to_string(i));
         }
+        const int expectedMode=(r[STEP_SECONDARY]==2 && r[STEP_MASH_PUMP]>0)?0:
+                     (r[STEP_PRIMARY]==4 && r[STEP_MASH_PUMP]>0?1:
+                      (r[STEP_PRIMARY]==5 && r[STEP_BOIL_PUMP]>0?2:0));
+        auto modeEvent=std::find_if(events.rbegin(),events.rend(),[](const Event& e){return e.id==RB_PUMP_MODE;});
+        check(modeEvent!=events.rend() && modeEvent->step==r[0] && modeEvent->a==expectedMode,"mode log matches active recipe");
         check(spargeOverride==(r[STEP_SECONDARY]==2 && r[STEP_MASH_PUMP]>0),"sparge owner matches input recipe");
         check(brewieWaterFill==(r[STEP_PRIMARY]==1),"fill owner matches input recipe");
         if(spargeOverride)check(m.speed==0 && b.speed==0,"sparge initial recipe pump suppression");
@@ -383,6 +453,100 @@ static void manualThermalFault(){
     stop();
     std::cout<<"PASS powered manual thermal fault reporting and stop request\n";
 }
+#ifdef RB_REAL_PUMP
+// Independent checks on actual DAC frames and valve requests.
+static bool pinchAfter(size_t at){
+    for(size_t i=at;i<valveRequests.size();++i)
+        if(valveRequests[i].value==VALVE_PINCH_ANGLE)return true;
+    return false;
+}
+static Recipe drainRecipe(int idx,bool mash){
+    auto r=recipe(idx,mash?4:5,120);
+    if(mash)route(r,150,0,0,1,1,1);
+    else {route(r,0,150,0,0,0,1);r[STEP_OUTLET]=1;}
+    return r;
+}
+static void terminalPumpOut(bool mash,bool successor){
+    boot();send(drainRecipe(0,mash));accept(0);
+    auto& p=mash?m:b;
+    auto start=valveRequests.size();
+    if(successor)send(boil(1,300));
+    p.dry=true;
+    // Wait until the driver reports dry in the actual status tick.
+    // 5ms stepping preserves ordering relative to Step_Complete.
+    for(unsigned t=0;t<65000 && !p.pumpIsDry();t+=5)advance(5);
+    check(p.pumpIsDry() && pinchAfter(start),"terminal pump-out entered");
+    bool nonzero=p.speed!=0;
+    bool closureWhileRunning=false;
+    for(size_t i=start;i<valveRequests.size();++i){
+        auto v=valveRequests[i];
+        if((v.valve==VALVE_MASH_RET || v.valve==VALVE_BOIL_RET) && v.value==VALVE_CLOSE && (mash?v.mash:v.boil))closureWhileRunning=true;
+    }
+    unsigned terminalSpeed=p.speed;
+    if(successor){
+        p.dry=false;accept(1,5000);inBoil();
+        unsigned speedBefore=b.speed;advance(3000);inBoil();check(speedBefore==b.speed,"boil remains stable");
+    }else{
+        advance(5000);
+    }
+    std::cout<<"OBSERVATION terminal pump-out "<<(mash?"mash":"boil")<<" successor="<<successor
+             <<" terminal DAC="<<terminalSpeed<<" closure while active="<<closureWhileRunning
+             <<" after 5s/accept DAC="<<p.speed<<std::endl;
+    check(!nonzero && !closureWhileRunning,"zero DAC before terminal return closures");
+    check(eventSeen(RB_PUMP_DRY,mash?1:2,0),"terminal dry event reports stopped driver");
+    if(!successor)check(!p.speed&&!p.isRunning(),"no resume without successor");
+
+    p.dry=false;stop();
+}
+static void stalePumpOut(bool mash,int phase){
+    boot();send(drainRecipe(0,mash));accept(0);
+    auto& p=mash?m:b;
+    if(phase){
+        const auto initial=valveRequests.size();
+        p.dry=true;
+        for(unsigned t=0;t<40000 && !pinchAfter(initial);t+=5)advance(5);
+        check(pinchAfter(initial)&&!p.speed,"reached pump-out stop/pinch phase");
+        if(phase==2){
+            for(unsigned t=0;t<12000 && !p.speed;t+=5)advance(5);
+            check(p.speed>0&&!p.pumpIsDry(),"reached pump-out retry phase");
+        }
+        p.dry=false;
+    }
+    // Next recipe reuses the same physical pump, but is ordinary circulation.
+    auto next=boil(1,300);
+    if(mash){route(next,100,0,1,0,1,0);next[STEP_BOIL_TEMP]=0;next[STEP_MASH_TEMP]=650;}
+    send(next);command("P204");accept(1);
+    const auto at=valveRequests.size();
+    p.dry=true;advance(45000);
+    bool pinched=pinchAfter(at);
+    std::cout<<"OBSERVATION inherited pump-out after manual handoff "<<(mash?"mash":"boil")
+             <<" phase="<<phase<<" pinch="<<pinched<<" DAC="<<p.speed<<std::endl;
+    check(!pinched,"ordinary circulation must not inherit pump-out routing");
+
+    stop();
+}
+static void manualDrainWait(bool mash){
+    boot();send(drainRecipe(0,mash));accept(0);
+    auto& p=mash?m:b;
+    // Frontend accepts Next Step but its successor is not yet available.
+    command("P204");advance(3000);
+    std::cout<<"OBSERVATION manual pump-out handoff without successor "<<(mash?"mash":"boil")
+             <<" DAC="<<p.speed<<std::endl;
+    check(!p.speed&&!p.isRunning(),"manual stop remains stopped while awaiting recipe");
+    check(eventSeen(RB_TRANSFER_STOP,4,0),"manual pump-out cancellation logged");
+
+    stop();
+}
+static void zeroTachSparge(int target){
+    boot();enterSparge(0,300);send(boil(1,300));waitState(target);
+    auto& p=target==3?m:b;
+    p.zeroTach=true;advance(15000);
+    check(brewiePause && !brewing && !m.speed && !b.speed,"zero tach causes stop");
+    check(Serial.tx.find(target==3?"E009,":"E010,")!=std::string::npos,"clog status reported");
+    std::cout<<"PASS real driver zero tach sparge "<<target<<" stops via clog status before timeout\n";
+    stop();
+}
+#endif
 static void fillInterrupt(){
     boot();auto r=recipe(0,1,180);r[STEP_WATER]=80;send(r);accept(0);send(boil(1,300));
     advance(6000);check(gpio[INLET_1] && brewieWaterFill,"active fill inlet");
@@ -395,6 +559,12 @@ int main(int argc,char** argv){
     if(mode=="full")fullCycle();
     else if(mode=="transition"){check(argc==4,"transition args");transitionCase(std::atoi(argv[2]),std::atoi(argv[3])!=0);}
     else if(mode=="fault"){check(argc==3,"fault args");faultCase(std::atoi(argv[2]));}
+#ifdef RB_REAL_PUMP
+    else if(mode=="terminal"){check(argc==4,"terminal args");terminalPumpOut(std::atoi(argv[2]),std::atoi(argv[3]));}
+    else if(mode=="stale"){check(argc==4,"stale args");stalePumpOut(std::atoi(argv[2]),std::atoi(argv[3]));}
+    else if(mode=="manual-drain-wait"){check(argc==3,"wait args");manualDrainWait(std::atoi(argv[2]));}
+    else if(mode=="zero-tach"){check(argc==3,"zero tach args");zeroTachSparge(std::atoi(argv[2]));}
+#endif
     else if(mode=="heater")heaterFault();
     else if(mode=="manual-heater")manualThermalFault();
     else if(mode=="fill")fillInterrupt();

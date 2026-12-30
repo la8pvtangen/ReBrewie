@@ -11,8 +11,9 @@ bool brewieStepRequestFlag=false,lastStep=false,requestNextStep=false,stepActive
 uint8_t thermalFaultLatch=0;
 bool spargeFlowFault=false;
 bool brewing=true,newStep=false,brewiePause=false,waterOverride=false;
+int currStep=0;
 int brewieStep[22],brewieStepBuffer[22],leftTime=0,stepTime=0;
-enum {STEP_TIME=1,INLET_1=0,INLET_2=1,LOW=0};
+enum {STEP_TIME=1,STEP_PRIMARY=2,INLET_1=0,INLET_2=1,LOW=0};
 int inlet[2]={1,1};
 void digitalWrite(int p,int v){inlet[p]=v;}
 struct Pump {int speed=0;void setPumpSpeed(int v){speed=v;}} m,b;

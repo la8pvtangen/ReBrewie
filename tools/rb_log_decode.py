@@ -27,6 +27,8 @@ FIELDS = {
   19: ("DROPPED", ("count_hi","count_lo")),
   20: ("THERMAL_FAULT", ("fault_mask","next_requested","awaiting_recipe","queue_count")),
   21: ("THERMAL_BLOCK", ("fault_mask","command")),
+  22: ("PUMP_MODE", ("pump_out_mode","mash_command","boil_command")),
+  23: ("PUMP_DRY", ("side","running","driver_diag")),
 }
 FRAME = re.compile(r"!RB1,([0-9A-F]{8}),([0-9A-F]{8}),([0-9A-F]{2}),([0-9A-F]{4}),([0-9A-F]{4}),([0-9A-F]{4}),([0-9A-F]{4}),([0-9A-F]{4})(?=$|[\s\"\\])")
 def signed16(x):

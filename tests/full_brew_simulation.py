@@ -12,6 +12,8 @@ from rb_log_decode import decode
 parser=argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--history",type=Path,action="append",default=[])
 parser.add_argument("--sanitize",action="store_true")
+parser.add_argument("--real-pump",action="store_true",help="link production Pump.cpp to the same scheduler harness")
+
 args=parser.parse_args()
 if args.sanitize:
     # LeakSanitizer cannot attach in some sandboxed executors. Address and
@@ -36,15 +38,36 @@ with tempfile.TemporaryDirectory() as d:
     p=Path(d)
     (p/"firmware_extracted.inc").write_text("\n".join(parts))
     (p/"Arduino.h").write_text("#pragma once\n#include <cstdint>\n#include <cstdio>\n#define LOW 0\n#define HIGH 1\n#define A0 54\n")
+    if args.real_pump:
+        with (p/"Arduino.h").open("a") as f:
+            f.write("#include <cmath>\n#define OUTPUT 1\nextern uint8_t PORTH;\nuint32_t millis();\nvoid pinMode(int,int);\nvoid digitalWrite(int,int);\n")
+        (p/"SPI.h").write_text("""
+#pragma once
+#include <stdint.h>
+#define MSBFIRST 1
+#define SPI_MODE0 0
+struct SPISettings { SPISettings(unsigned,unsigned,unsigned) {} };
+struct MockSPI {
+    void beginTransaction(SPISettings);
+    uint8_t transfer(uint8_t);
+    void endTransaction();
+};
+extern MockSPI SPI;
+""")
     exe=p/"sim"
     subprocess.run(["g++","-std=c++17","-O1","-g","-Wno-write-strings",
                     *(["-fsanitize=address,undefined","-fno-omit-frame-pointer","-no-pie"] if args.sanitize else []),
-                    "-I"+str(p),"-IReBrewie","tests/full_brew_simulator.cpp","-o",str(exe)],check=True)
+                    "-I"+str(p),"-IReBrewie","tests/full_brew_simulator.cpp",
+                    *(["-DRB_REAL_PUMP","ReBrewie/Pump.cpp"] if args.real_pump else []),
+                    "-o",str(exe)],check=True)
     trace=p/"full.trace"
     subprocess.run([str(exe),"full"],check=True,env={**os.environ,"RB_SIM_TRACE":str(trace)})
     timeline,counters,warnings=decode(trace.read_text(errors="replace").splitlines())
     assert counters["STEP_ACCEPT"]==11 and counters["STEP_COMPLETE"]>=10, counters
     assert counters["TRANSFER_STOP"]>=1 and counters["SPARGE_STATE"]>=1 and counters["FILL_STATE"]>=1
+    assert counters["PUMP_MODE"]==11, counters
+    if args.real_pump:
+        assert counters["PUMP_DRY"]==2, counters
     assert not warnings, warnings
     print(f"PASS full cycle RB1 trace: {len(timeline)} decoded records, no sequence gaps or drops",flush=True)
     for state in (3,5,7):
@@ -57,6 +80,15 @@ with tempfile.TemporaryDirectory() as d:
     subprocess.run([str(exe),"fill"],check=True)
     for mode in (0,1,2):
         subprocess.run([str(exe),"boundary",str(mode)],check=True)
+    if args.real_pump:
+        for channel in (0,1):
+            for successor in (0,1):
+                subprocess.run([str(exe),"terminal",str(channel),str(successor)],check=True)
+            for phase in (0,1,2):
+                subprocess.run([str(exe),"stale",str(channel),str(phase)],check=True)
+            subprocess.run([str(exe),"manual-drain-wait",str(channel)],check=True)
+        for state in (3,5):
+            subprocess.run([str(exe),"zero-tach",str(state)],check=True)
     for history in args.history:
         rows=re.findall(r'\| serial \| debug \| write data: "(P103 [^"\r\n]+)"',history.read_text(errors="replace"))
         assert rows,history
