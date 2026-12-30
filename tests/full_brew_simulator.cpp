@@ -71,6 +71,7 @@ static std::vector<uint32_t> statusTimes;
 #ifdef RB_REAL_VALVE
 static std::string queuedDuringValve, awaitedAck;
 static uint32_t queueAt=0, queuedAt=0, ackAt=0;
+static unsigned queueCopies=1, copiesInjected=0;
 #endif
 struct SerialPort {
     std::deque<uint8_t> rx;
@@ -274,9 +275,11 @@ static bool waterFlow=true;
 static void advanceClock(uint32_t dt){
     clockMs+=dt;
 #ifdef RB_REAL_VALVE
-    if(queueAt && !queuedAt && millis()>=queueAt){
-        queuedAt=millis();
+    if(queueAt && copiesInjected<queueCopies && millis()-queueAt<0x80000000UL &&
+       millis()-queueAt>=copiesInjected*1500UL){
+        if(!queuedAt)queuedAt=millis();
         for(unsigned char c:queuedDuringValve)Serial.rx.push_back(c);
+        ++copiesInjected;
     }
 #endif
     if(waterFlow && gpio[INLET_1]) massRaw+=0.035*dt;
@@ -307,11 +310,11 @@ static size_t indexEvent(RBEvent e,uint16_t a,size_t from){
     return events.size();
 }
 static int packetId=65;
-static void command(const std::string& payload){
+static void commandWithId(const std::string& payload, uint8_t id){
     check(payload.size()<100,"payload size for this test");
     // Match historical frame layout. MCU reader does not verify its check byte;
     // this fixture uses a placeholder, not a CRC/transport validation.
-    std::string frame="$";frame+=char(packetId++);frame+=char(payload.size());frame+=payload;frame+="X*";
+    std::string frame="$";frame+=char(id);frame+=char(payload.size());frame+=payload;frame+="X*";
     const std::string expected=std::string("$\x01",2)+frame[1]+"*\r\n";
     const auto offset=Serial.tx.size();
     for(unsigned char c:frame)Serial.rx.push_back(c);
@@ -323,6 +326,7 @@ static void command(const std::string& payload){
     check(Serial.rx.empty(),"RX drained");
     check(Serial.tx.find(expected,offset)!=std::string::npos,"real MCU ACK");
 }
+static void command(const std::string& payload){commandWithId(payload, uint8_t(packetId++));}
 using Recipe=std::array<int,21>;
 static Recipe recipe(int step,int primary,int seconds,int secondary=0){
     Recipe r{};r[0]=step;r[STEP_PRIMARY]=primary;r[STEP_SECONDARY]=secondary;r[STEP_TIME]=seconds;return r;
@@ -462,11 +466,22 @@ static void heaterFault(){
     check(Serial.tx.find("E007,")!=std::string::npos,"actual status includes E007");
     stop();std::cout<<"PASS E007 injected flag -> real safety check, pause and notification\n";
 }
-static void recordedRecipe(const char* path){
+static void recordedRecipe(const char* path,bool retry=false){
     std::ifstream input(path);
     check(bool(input),"recorded recipe fixture opens");boot();
     std::string original;
-    int count=0,sparges=0;
+    int count=0,sparges=0,duplicates=0;
+    const auto traceStart=events.size();
+    auto replay=[&](const std::string& commandText){
+        const auto id=uint8_t(packetId++);
+        commandWithId(commandText,id);
+        if(retry){
+            const auto from=events.size();
+            commandWithId(commandText,id);
+            check(eventSeen(RB_STEP_RETRY,id,commandText=="P204"?204:103,from),"recorded retry logged");
+            duplicates++;
+        }
+    };
     while(std::getline(input,original)){
         std::istringstream fields(original);
         std::string code;fields>>code;check(code=="P103","recorded P103");
@@ -474,9 +489,9 @@ static void recordedRecipe(const char* path){
         std::string tail;check(!(fields>>tail),"exact 21 fields");
         if(count>0){
             if(spargeOverride){waitState(5);sparges++;}
-            command(original);
-            command("P204");
-        }else command(original);
+            replay(original);
+            replay("P204");
+        }else replay(original);
         accept(r[0]);
         for(int i=0;i<21;i++){
             // Primary 7 and secondary 3 purposely set the boil temperature to 1000.
@@ -501,7 +516,11 @@ static void recordedRecipe(const char* path){
         ++count;
     }
     check(count>0,"recorded recipe not empty");
-    stop();std::cout<<"PASS recorded command sequence "<<count<<" steps, "<<sparges<<" active sparge handoffs\n";
+    if(retry){
+        const auto accepted=std::count_if(events.begin()+traceStart,events.end(),[](const Event& e){return e.id==RB_STEP_ACCEPT;});
+        check(accepted==count && duplicates==count*2-1,"recorded duplicate stress executes each recipe once");
+    }
+    stop();std::cout<<"PASS recorded command sequence "<<count<<" steps, "<<sparges<<" active sparge handoffs, "<<duplicates<<" injected duplicate frames\n";
 }
 static void boundaryFault(int mode){
     boot();auto r=recipe(0,6,300);route(r,70,0,1,0,1,0);r[STEP_MASH_TEMP]=650;send(r);accept(0);
@@ -776,6 +795,114 @@ static void zeroTachSparge(int target){
     stop();
 }
 #endif
+static unsigned numberOfEvents(RBEvent e, uint16_t a, size_t from=0){
+    unsigned count=0;for(size_t i=from;i<events.size();++i)if(events[i].id==e && events[i].a==a)++count;return count;
+}
+static void retryRecipe(int afterAccept){
+    boot();enterSparge();waitState(3);
+    const auto next=boil(1,300);
+    const auto text=payload(next);
+    uint8_t id=uint8_t(packetId++);
+    commandWithId(text,id);
+    if(afterAccept){leftTime=0;advance(1100);accept(1);}
+    // This is the same packet as the first send; no new frontend command intervenes.
+    advance(1500);
+    const auto from=Serial.tx.size();
+    const auto traceFrom=events.size();
+    commandWithId(text,id);
+    advance(1000);
+    check(!brewiePause && brewing && Serial.tx.find("E300,",from)==std::string::npos,"P103 retry doesn't pause");
+    check(brewieStepBuffer[0]==(afterAccept?-1:1),"P103 retry does not buffer already accepted recipe");
+    check(eventSeen(RB_STEP_RETRY,id,103,traceFrom),"P103 duplicate logged");
+    check(Serial.tx.find(text,from)==std::string::npos,"duplicate P103 does not produce a second status echo");
+    if(afterAccept)inBoil();
+    std::cout<<"PASS retry P103 accepted_before_retry="<<afterAccept<<" buffer="<<brewieStepBuffer[0]
+             <<" step="<<int(currStep)<<" paused="<<brewiePause<<" E300="<<(Serial.tx.find("E300,",from)!=std::string::npos)<<std::endl;
+    stop();
+}
+static void retryNext(int target){
+    boot();enterSparge();send(boil(1,300));waitState(target);
+    uint8_t id=uint8_t(packetId++);
+    const auto from=events.size();
+    commandWithId("P204",id);accept(1);inBoil();
+    advance(3500);
+    check(currStep==1 && stepActive,"still in boil before retry");
+    commandWithId("P204",id);
+    advance(1000);
+    check(currStep==1 && stepActive && numberOfEvents(RB_NEXT,1,from)==1,"retry must not advance twice");
+    check(eventSeen(RB_STEP_RETRY,id,204,from),"P204 duplicate logged");
+    inBoil();
+    std::cout<<"PASS retry P204 sparge_state="<<target<<" step="<<int(currStep)
+             <<" active="<<stepActive<<" accepted_next_events="<<numberOfEvents(RB_NEXT,1,from)<<std::endl;
+    // Distinct new packet ID must still accept an intentional second Next.
+    commandWithId("P204",id+1);advance(1000);
+    check(numberOfEvents(RB_NEXT,1,from)==2,"new packet ID permits deliberate Next");
+    stop();
+}
+static void retryStop(){
+    boot();send(boil(0,300));accept(0);
+    const auto from=events.size();
+    const uint8_t id=uint8_t(packetId++);
+    commandWithId("P204",id);advance(1000);
+    commandWithId("P999",id);advance(1000);
+    commandWithId("P999",id);advance(1000);
+    check(numberOfEvents(RB_RESET,0,from)==2,"same-ID stop with changed payload and duplicate stop both execute");
+    check(!brewing&&!m.speed&&!b.speed&&!gpio[INLET_1]&&!gpio[INLET_2],"both stop commands remain effective");
+    std::cout<<"PASS same-ID changed payload and repeated Stop always decode"<<std::endl;
+}
+static void retryIdentity(){
+    // Exercise the actual production helper directly with full frame metadata.
+    auto receive=[](uint8_t id,const char* payload){
+        auto length=std::strlen(payload);
+        brewieData[0]=char(id);brewieData[1]=char(length);
+        std::memcpy(&brewieData[2],payload,length+1);
+        return Brewie_IsStepRetry(uint8_t(length+3));
+    };
+    clockMs=100;
+    check(!receive(9,"P204"),"first Next");
+    clockMs+=1500;
+    check(receive(9,"P204"),"same ID and payload");
+    check(!receive(11,"P204"),"new ID including skipped 10");
+    check(!receive(11,"P103 1"),"same ID different command");
+    check(!receive(11,"P103 2"),"same ID different recipe payload");
+    check(receive(11,"P103 2"),"identical recipe");
+    check(!receive(12,"P201"),"Pause passes");
+    check(!receive(11,"P103 2"),"intervening command invalidates cache");
+    clockMs+=10001;
+    check(!receive(11,"P103 2"),"bounded expiry");
+    check(!receive(254,"P204"),"last ID before wrap");
+    check(!receive(0,"P204"),"ID wrap through zero is a fresh command");
+    check(receive(0,"P204"),"zero ID retry");
+    check(!receive(1,"P204"),"new ID after wrap");
+    clockMs=0xffffff00UL;
+    check(!receive(2,"P204"),"new command near clock wrap");
+    clockMs+=1500;
+    check(receive(2,"P204"),"unsigned clock wrap");
+    // A series of duplicates does not extend the window.
+    clockMs+=8501;
+    check(!receive(2,"P204"),"duplicates do not extend 10s window");
+    std::cout<<"PASS exact ID/payload check, cache invalidation, ID and millis wrap, expiry"<<std::endl;
+}
+#ifdef RB_REAL_VALVE
+static void retryQueued(){
+    boot();auto r=recipe(0,6,30);route(r,0,0,1,1,1,1);
+    const uint8_t id=120;const std::string text="P204";
+    queuedDuringValve="$";queuedDuringValve+=char(id);queuedDuringValve+=char(text.size());
+    queuedDuringValve+=text;queuedDuringValve+="X*";
+    awaitedAck=std::string("$\x01",2)+char(id)+"*\r\n";
+    queueCopies=3;
+    const auto from=events.size();
+    send(r);accept(0);advance(2000);
+    const auto last=Serial.tx.size();
+    unsigned acks=0;for(size_t start=0;(start=Serial.tx.find(awaitedAck,start))!=std::string::npos;start+=awaitedAck.size())++acks;
+    std::cout<<"queued_copies="<<copiesInjected<<" acks="<<acks<<" pending_bytes="<<Serial.rx.size()<<std::endl;
+    check(last>0 && copiesInjected==3 && acks==3,"original and two queued retry ACKs");
+    check(numberOfEvents(RB_NEXT,1,from)==1 && numberOfEvents(RB_STEP_RETRY,id,from)==2,"three copies execute exactly once");
+    check(ackAt-queuedAt>1500,"first ACK still late; not hidden by duplicate policy");
+    std::cout<<"PASS queued retries during real valve setup: acks="<<acks<<" next_executions=1 latency_ms="<<ackAt-queuedAt<<std::endl;
+    stop();
+}
+#endif
 static void fillInterrupt(){
     boot();auto r=recipe(0,1,180);r[STEP_WATER]=80;send(r);accept(0);send(boil(1,300));
     advance(6000);check(gpio[INLET_1] && brewieWaterFill,"active fill inlet");
@@ -808,7 +935,14 @@ int main(int argc,char** argv){
     else if(mode=="heater")heaterFault();
     else if(mode=="manual-heater")manualThermalFault();
     else if(mode=="fill")fillInterrupt();
-    else if(mode=="recorded"){check(argc==3,"recorded args");recordedRecipe(argv[2]);}
+    else if(mode=="retry-recipe"){check(argc==3,"retry args");retryRecipe(std::atoi(argv[2]));}
+    else if(mode=="retry-next"){check(argc==3,"retry args");retryNext(std::atoi(argv[2]));}
+    else if(mode=="retry-stop")retryStop();
+    else if(mode=="retry-identity")retryIdentity();
+#ifdef RB_REAL_VALVE
+    else if(mode=="retry-queued")retryQueued();
+#endif
+    else if(mode=="recorded"||mode=="recorded-retry"){check(argc==3,"recorded args");recordedRecipe(argv[2],mode=="recorded-retry");}
     else if(mode=="boundary"){check(argc==3,"boundary mode");boundaryFault(std::atoi(argv[2]));}
     else check(false,"unknown mode");
 #ifdef RB_REAL_VALVE

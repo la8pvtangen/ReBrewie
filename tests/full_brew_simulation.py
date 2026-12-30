@@ -107,9 +107,18 @@ extern MockSPI SPI;
             subprocess.run([str(exe),mode],check=True)
         subprocess.run([str(exe),"valve-timer"],check=True)
         subprocess.run([str(exe),"valve-ack"],check=True)
+    for x in (0,1):
+        subprocess.run([str(exe),"retry-recipe",str(x)],check=True)
+    for x in (3,5,7):
+        subprocess.run([str(exe),"retry-next",str(x)],check=True)
+    subprocess.run([str(exe),"retry-stop"],check=True)
+    subprocess.run([str(exe),"retry-identity"],check=True)
+    if args.real_valve:
+        subprocess.run([str(exe),"retry-queued"],check=True)
     for history in args.history:
         rows=re.findall(r'\| serial \| debug \| write data: "(P103 [^"\r\n]+)"',history.read_text(errors="replace"))
         assert rows,history
         recorded=p/"commands.txt";recorded.write_text("\n".join(rows)+"\n")
         print(history.name,flush=True)
         subprocess.run([str(exe),"recorded",str(recorded)],check=True)
+        subprocess.run([str(exe),"recorded-retry",str(recorded)],check=True)

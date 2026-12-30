@@ -32,6 +32,7 @@ FIELDS = {
   24: ("VALVE_FAULT", ("valve_index","error_count","current_adc","angle_evidence")),
   25: ("VALVE_TRIP", ("latch_mask","valve_index")),
   26: ("VALVE_BLOCK", ("latch_mask","command")),
+  27: ("STEP_RETRY", ("packet_id","command","age_ms","payload_length")),
 }
 FRAME = re.compile(r"!RB1,([0-9A-F]{8}),([0-9A-F]{8}),([0-9A-F]{2}),([0-9A-F]{4}),([0-9A-F]{4}),([0-9A-F]{4}),([0-9A-F]{4}),([0-9A-F]{4})(?=$|[\s\"\\])")
 def signed16(x):

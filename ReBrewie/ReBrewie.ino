@@ -1,6 +1,7 @@
 #include <OneWire.h>
 #include <DallasTemperature.h>
 #include <SPI.h>
+#include <string.h>
 
 #include "Brewie.h"
 #include "Pump.h"
@@ -160,6 +161,43 @@ void loop() {
 #endif
 }
 
+// 4.1.0 retransmits an unacknowledged P103/P204 with the original ID.
+// Keep only the immediately preceding complete command, and only suppress
+// byte-for-byte retries of these two non-idempotent operations. Do not apply
+// this filter to Stop, Pause, fault notifications or other commands.
+bool Brewie_IsStepRetry(uint8_t charCount) {
+  static uint8_t priorId = 0;
+  static uint8_t priorLength = 0;
+  static uint32_t priorAt = 0;
+  static char priorPayload[sizeof(brewieData)-4];
+  const uint8_t length = (uint8_t)brewieData[1];
+  const uint8_t id = (uint8_t)brewieData[0];
+  const bool complete = length <= sizeof(priorPayload) &&
+                        charCount == (uint16_t)length + 3;
+  const bool recipe = complete && length > 4 &&
+                      memcmp(&brewieData[2], "P103 ", 5) == 0;
+  const bool next = complete && length == 4 &&
+                    memcmp(&brewieData[2], "P204", 4) == 0;
+  if (!recipe && !next) {
+    priorLength = 0;
+    return false;
+  }
+  const uint32_t now = millis();
+  const uint32_t age = now - priorAt;
+  // A bounded window avoids indefinitely suppressing a legitimate command
+  // if the frontend reconnects or its 8-bit packet ID is reused.
+  if (priorLength == length && priorId == id && age <= 10000UL &&
+      memcmp(priorPayload, &brewieData[2], length) == 0) {
+    RBLog(RB_STEP_RETRY, id, recipe ? 103 : 204, age, length);
+    return true;
+  }
+  priorId = id;
+  priorLength = length;
+  priorAt = now;
+  memcpy(priorPayload, &brewieData[2], length);
+  return false;
+}
+
 bool Brewie_Read() {
   static uint8_t charCount;
   static uint32_t serialTimeout;
@@ -191,9 +229,11 @@ bool Brewie_Read() {
           brewieCommand[fieldPos][1] = fieldLen-2;
           brewieData[charCount-1] = 0x00;
           incomingCommand = false;
-          newCommand = true;
           Brewie_ACK_Write();
-          Brewie_Command_Decode();
+          if (!Brewie_IsStepRetry(charCount)) {
+            newCommand = true;
+            Brewie_Command_Decode();
+          }
         }
       }
       if (charCount > 119) {
@@ -442,7 +482,7 @@ void Brewie_Command_Decode() {
         digitalWrite(POWER_FAN, HIGH);
         brewie->Start();
         EnableNotifications(true);
-        RBLog(RB_IDENTITY, 14, mcuVersion, (RB_BUILD_ID >> 16), RB_BUILD_ID & 0xFFFF);
+        RBLog(RB_IDENTITY, 15, mcuVersion, (RB_BUILD_ID >> 16), RB_BUILD_ID & 0xFFFF);
         RBLog(RB_START, 1, 0);
         }
       } else if (commandNum == 1) {     // Pause
@@ -2024,7 +2064,7 @@ void Initialize_2560() {
   digitalWrite(DRAIN_LIGHT, LOW);
   
   Serial.begin(115200);
-  RBLog(RB_IDENTITY, 14, mcuVersion, (RB_BUILD_ID >> 16), RB_BUILD_ID & 0xFFFF);
+  RBLog(RB_IDENTITY, 15, mcuVersion, (RB_BUILD_ID >> 16), RB_BUILD_ID & 0xFFFF);
   DDRE |= 0x02;
   PORTE &= ~0x02;
 
