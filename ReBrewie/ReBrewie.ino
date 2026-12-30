@@ -597,6 +597,10 @@ uint8_t floatToStringAppend(float* data, char* str) {
 }
 
 void Brewie_Step() {
+  // Reject oversized recipes before touching the pending step buffer.
+  if ((uint8_t)brewieCommand[0][0] > sizeof(brewieStepBuffer)/sizeof(brewieStepBuffer[0])) {
+    return;
+  }
   if (brewieStepBuffer[0] == -1) {
     for (uint8_t go = 0; go < 22; go++) {
       brewieStepBuffer[go] = 0;
