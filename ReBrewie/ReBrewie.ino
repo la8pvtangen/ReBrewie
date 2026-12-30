@@ -339,7 +339,7 @@ void Brewie_Status_Write() {
   brewieLength += floatToStringAppend(&floatTemp, &statusMessage[brewieLength]);
   brewieLength += sprintf(&statusMessage[brewieLength], "%u\t\%u\t%u\t", (uint8_t)brewie->MashHeaterOn(), (uint8_t)brewie->BoilHeaterOn(), (uint16_t)boardTemp);
   if (newCommand) {
-    brewieLength += sprintf(&statusMessage[brewieLength], echoMessage);
+    brewieLength += sprintf(&statusMessage[brewieLength], "%s", echoMessage);
   }
   brewieLength += sprintf(&statusMessage[brewieLength], "\t");
   floatTemp = acMeasure;
@@ -368,10 +368,13 @@ void Brewie_Status_Write() {
 
 void Brewie_Command_Decode() {
   static uint8_t hopTanksOpen = 0;
-  if (echoCount > 0) {
-    echoCount += sprintf(&echoMessage[echoCount], ",");
+  const size_t echoPayloadLength = strlen(&brewieData[2]);
+  const size_t echoRequired = (size_t)echoCount + (echoCount ? 1U : 0U) + echoPayloadLength;
+  if (echoRequired < sizeof(echoMessage)) {
+    if (echoCount) echoMessage[echoCount++] = ',';
+    memcpy(&echoMessage[echoCount], &brewieData[2], echoPayloadLength + 1);
+    echoCount += echoPayloadLength;
   }
-  echoCount += sprintf(&echoMessage[echoCount], &brewieData[2]);
   
   if (brewieData[2] == 'P') {
     // Last two digits of command 
