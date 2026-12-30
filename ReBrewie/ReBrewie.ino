@@ -199,73 +199,58 @@ bool Brewie_IsStepRetry(uint8_t charCount) {
 }
 
 bool Brewie_Read() {
-  static uint8_t charCount;
-  static uint32_t serialTimeout;
-  static uint8_t fieldPos;
-  static uint8_t fieldLen;
-  static bool incomingCommand = false;
-
-  if (incomingCommand) {
-    if ((millis() - serialTimeout) > 100 && incomingCommand) {
-      incomingCommand = false;
-    } 
-    if (Serial.available()) {
-      brewieData[charCount] = Serial.peek();
-      serialTimeout = millis();
-      if (brewieData[charCount] == 0x20) {
-        Serial.read();
-        fieldPos++;
-        brewieCommand[fieldPos][0] = charCount+1;
-        brewieCommand[fieldPos-1][1] = fieldLen;
-        fieldLen = 0;
-      } else {
-        Serial.read();
-        fieldLen++;
-      }
-      if (charCount-2 > brewieData[1]) {
-        if (brewieData[charCount] == 0x2A) {
-          //Serial.println("end char received");
-          brewieCommand[0][0] = fieldPos;
-          brewieCommand[fieldPos][1] = fieldLen-2;
-          brewieData[charCount-1] = 0x00;
-          incomingCommand = false;
-          Brewie_ACK_Write();
-          if (!Brewie_IsStepRetry(charCount)) {
-            newCommand = true;
-            Brewie_Command_Decode();
-          }
-        }
-      }
-      if (charCount > 119) {
-        incomingCommand = false;
-      }
-      charCount++;
+  static uint8_t count = 0;
+  static uint32_t lastByte = 0;
+  static bool receiving = false;
+  if (receiving && millis() - lastByte > 100UL) receiving = false;
+  for (uint8_t budget = 0; budget < 32 && Serial.available(); ++budget) {
+    const int raw = Serial.read();
+    if (raw < 0) break;
+    const uint8_t byteValue = (uint8_t)raw;
+    if (!receiving) {
+      if (byteValue == '$') { receiving = true; count = 0; lastByte = millis(); }
+      continue;
     }
-  } else if (Serial.available()) {
-    if (Serial.read() == '$') {
-      incomingCommand = true;
-      serialTimeout = millis();
-      // Command is being sent, extract data
-      while(Serial.available() < 2) {
-        if (millis() - serialTimeout > 100) {
-          break;
-        }
-      }
-      brewieData[0] = Serial.read();  // Command number
-      brewieData[1] = Serial.read();  // Command length
-      charCount = 2;
-      fieldPos = 0;
-      fieldLen = 0;
-      for (uint8_t i = 0; i<24; i++) {
-        brewieCommand[i][0] = 0;
-        brewieCommand[i][1] = 0;
-      }
-    } else {
-      Serial.read();
+    lastByte = millis();
+    if (count >= sizeof(brewieData)) { receiving = false; continue; }
+    brewieData[count++] = (char)byteValue;
+    if (count == 2 && (byteValue < 4 || byteValue > sizeof(brewieData)-4)) {
+      receiving = false;
+      continue;
     }
+    if (count < 2) continue;
+    const uint8_t length = (uint8_t)brewieData[1];
+    if (count != (uint16_t)length + 4) continue;
+    receiving = false;
+    if (byteValue != '*') continue;
+    memset(brewieCommand, 0, sizeof(brewieCommand));
+    uint8_t field = 0, start = 2;
+    bool valid = true;
+    for (uint8_t i = 2; i < length+2; ++i) {
+      const uint8_t c = (uint8_t)brewieData[i];
+      if (c < 32 || c > 126) { valid = false; break; }
+      if (c == ' ') {
+        if (field+1 >= sizeof(brewieCommand)/sizeof(brewieCommand[0])) {
+          valid = false; break;
+        }
+        brewieCommand[field][1] = i-start;
+        ++field;
+        start = i+1;
+        brewieCommand[field][0] = start;
+      }
+    }
+    if (!valid) continue;
+    brewieCommand[0][0] = field;
+    brewieCommand[field][1] = length+2-start;
+    brewieData[length+2] = 0;
+    Brewie_ACK_Write();
+    if (!Brewie_IsStepRetry(length+3)) {
+      newCommand = true;
+      Brewie_Command_Decode();
+    }
+    return false;
   }
-
-  return incomingCommand;
+  return receiving;
 }
 
 void Brewie_ACK_Write() {
