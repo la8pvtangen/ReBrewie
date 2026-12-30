@@ -29,6 +29,7 @@ FIELDS = {
   21: ("THERMAL_BLOCK", ("fault_mask","command")),
   22: ("PUMP_MODE", ("pump_out_mode","mash_command","boil_command")),
   23: ("PUMP_DRY", ("side","running","driver_diag")),
+  24: ("VALVE_FAULT", ("valve_index","error_count","current_adc","cached_angle")),
 }
 FRAME = re.compile(r"!RB1,([0-9A-F]{8}),([0-9A-F]{8}),([0-9A-F]{2}),([0-9A-F]{4}),([0-9A-F]{4}),([0-9A-F]{4}),([0-9A-F]{4}),([0-9A-F]{4})(?=$|[\s\"\\])")
 def signed16(x):

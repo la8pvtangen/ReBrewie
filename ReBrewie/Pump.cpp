@@ -77,7 +77,9 @@ void Pump::Pump_Speed_Control(float current) {
         break;
       case 1: // Sensing Dry
         if (_pumpOut) {
-          // Pump out special workflow
+          // Valve movement is blocking. Stop the active DAC command before
+          // altering the shared return/inlet routing for the pump-out retry.
+          _stopPump();
           setValve(VALVE_BOIL_RET, VALVE_PINCH_ANGLE);
           setValve(VALVE_MASH_RET, VALVE_PINCH_ANGLE);
           setValve(VALVE_BOIL_IN, VALVE_CLOSE);
@@ -86,8 +88,8 @@ void Pump::Pump_Speed_Control(float current) {
         } else {
           _pumpDry = true;
           _pumpState = 4;
+          _stopPump(); // Preserve inherited ordinary dry/retry behavior.
         }
-        _stopPump();
         _pumpCount = 0;
         break;
       case 2: // Pump again to remove every drop of water

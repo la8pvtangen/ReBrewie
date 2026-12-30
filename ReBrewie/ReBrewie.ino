@@ -426,7 +426,7 @@ void Brewie_Command_Decode() {
         digitalWrite(POWER_FAN, HIGH);
         brewie->Start();
         EnableNotifications(true);
-        RBLog(RB_IDENTITY, 12, mcuVersion, (RB_BUILD_ID >> 16), RB_BUILD_ID & 0xFFFF);
+        RBLog(RB_IDENTITY, 13, mcuVersion, (RB_BUILD_ID >> 16), RB_BUILD_ID & 0xFFFF);
         RBLog(RB_START, 1, 0);
         }
       } else if (commandNum == 1) {     // Pause
@@ -1670,6 +1670,7 @@ void Safety_Check() {
     }
     for (uint8_t count = 0; count<10; count++) {
       if (valveError[count] == 1) {
+        RBLog(RB_VALVE_FAULT, count, valveError[count], valveLastCurrent[count], valveState[count]);
         char errorMessage[5];
         sprintf(errorMessage, "E20%i", count);
         if (AddNotification(errorMessage)) {
@@ -1971,7 +1972,7 @@ void Initialize_2560() {
   digitalWrite(DRAIN_LIGHT, LOW);
   
   Serial.begin(115200);
-  RBLog(RB_IDENTITY, 12, mcuVersion, (RB_BUILD_ID >> 16), RB_BUILD_ID & 0xFFFF);
+  RBLog(RB_IDENTITY, 13, mcuVersion, (RB_BUILD_ID >> 16), RB_BUILD_ID & 0xFFFF);
   DDRE |= 0x02;
   PORTE &= ~0x02;
 

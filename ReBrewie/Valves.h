@@ -25,6 +25,7 @@ extern volatile uint8_t* Valve_Port[10];
 extern uint8_t Valve_Bitmask[10];
 extern uint8_t valveState[10];
 extern uint8_t valveError[10];
+extern uint16_t valveLastCurrent[10]; // averaged ADC sample, not angle feedback
 
 extern uint8_t valvePWM;
 extern uint8_t valveCount;
@@ -32,3 +33,4 @@ extern uint8_t valveCount;
 bool setValve(uint8_t, uint8_t);
 
 #endif
+

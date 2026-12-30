@@ -25,10 +25,14 @@
 
 static uint32_t clockMs=0;
 uint32_t millis(){return clockMs;}
-void delay(uint32_t n){clockMs+=n;}
+static void advanceClock(uint32_t n);
+void delay(uint32_t n){advanceClock(n);}
 int gpio[128]={};
+#ifndef RB_REAL_VALVE
 uint8_t valveError[10]={};
 uint8_t valveState[10]={};
+uint16_t valveLastCurrent[10]={};
+#endif
 void digitalWrite(int p,int v){assert(p>=0 && p<128);gpio[p]=v;}
 int digitalRead(int p){assert(p>=0 && p<128);return gpio[p];}
 #ifdef RB_REAL_PUMP
@@ -44,6 +48,7 @@ void MockSPI::beginTransaction(SPISettings){spiWord=0;spiBytes=0;}
 uint8_t MockSPI::transfer(uint8_t n){assert(gpio[SPEED_CTRL_CS]==LOW);spiWord=(spiWord<<8)|n;spiBytes++;return 0;}
 void MockSPI::endTransaction(){assert(spiBytes==2 && gpio[SPEED_CTRL_CS]==HIGH);dacSpeed[(spiWord>>15)&1]=(spiWord>>4)&255;}
 #endif
+#ifndef RB_REAL_VALVE
 bool setValve(uint8_t p,uint8_t v){
     assert(p<10);
 #ifdef RB_REAL_PUMP
@@ -51,11 +56,13 @@ bool setValve(uint8_t p,uint8_t v){
 #endif
     valveState[p]=v;return true;
 }
+#endif
 char* dtostrf(double v,signed char width,unsigned char prec,char* p){
     // Mock Arduino formatting; important control/state paths use the real code.
     std::snprintf(p,32,"%*.*f",int(width),int(prec),v);return p;
 }
 
+static std::vector<uint32_t> statusTimes;
 struct SerialPort {
     std::deque<uint8_t> rx;
     std::string tx;
@@ -65,11 +72,75 @@ struct SerialPort {
     int availableForWrite(){return 63;}
     size_t write(uint8_t b){tx+=char(b);return 1;}
     size_t write(const uint8_t* b,size_t n){tx.append(reinterpret_cast<const char*>(b),n);return n;}
-    size_t print(const char* s){tx+=s;return std::strlen(s);}
+    size_t print(const char* s){
+        if((*s=='-'||(*s>='0'&&*s<='9')) && std::strchr(s,'\t'))statusTimes.push_back(millis());
+        tx+=s;return std::strlen(s);
+    }
+    size_t print(char* s){return print(static_cast<const char*>(s));}
     template<class T> size_t print(T v){std::ostringstream s;s<<v;tx+=s.str();return s.str().size();}
     template<class T> void println(T v){print(v);tx+="\r\n";}
 } Serial;
 
+#ifdef RB_REAL_VALVE
+// Compile the actual valve translation unit in this harness, renaming only
+// the public entry so a passive wrapper can observe command and elapsed time.
+volatile uint8_t PORTJ=0,PORTA=0,PORTC=0,TIMSK4=0;
+volatile uint16_t TCNT4=0,ICR4=40000,OCR4A=0;
+uint16_t analogRead(int pin);
+static unsigned valveCurrent[10]={130,130,130,130,130,130,130,130,130,130};
+static uint8_t syntheticAngle[10]={};
+#include <utility>
+#define _BV(n) (1u<<(n))
+#define TOIE4 0
+#define OCIE4A 1
+#define ISR(n) void n()
+#define cli() ((void)0)
+#define sei() ((void)0)
+#define setValve rbActualSetValve
+#include "Valves.cpp"
+#undef setValve
+static unsigned moves=0;
+static uint32_t movementMs=0;
+static unsigned activeValveMoves=0;
+static unsigned pumpOutPinchesWhileActive=0;
+static uint32_t activeValveMs=0;
+uint16_t analogRead(int pin){
+    assert(pin==I_VALVES && valvePWM<10);
+    // Synthetic 1ms ADC sampling. Timer register / ISR mapping is exercised,
+    // but no claim about physical PWM timing or servo dynamics is made.
+    if(TIMSK4 && millis()%20==0){
+        TIMER4_OVF_vect();assert((*Valve_Port[valvePWM]&Valve_Bitmask[valvePWM])!=0);
+        TIMER4_COMPA_vect();assert((*Valve_Port[valvePWM]&Valve_Bitmask[valvePWM])==0);
+    }
+    advanceClock(1);
+    return valveCurrent[valvePWM];
+}
+bool setValve(uint8_t p,uint8_t v){
+    assert(p<10);
+    valveRequests.push_back({millis(),p,v,dacSpeed[1],dacSpeed[0]});
+    const auto at=millis();
+    const bool running=dacSpeed[1]||dacSpeed[0];
+    const bool result=rbActualSetValve(p,v);
+    const auto elapsed=millis()-at;
+    if(elapsed){
+        if(v==VALVE_PINCH_ANGLE && running)pumpOutPinchesWhileActive++;
+        moves++;movementMs+=elapsed;
+        if(running){activeValveMoves++;activeValveMs+=elapsed;}
+        // This synthetic mechanical model moves only for a high-current input.
+        // Firmware has NO angle sensor and does not read syntheticAngle.
+        if(valveCurrent[p]>=90)syntheticAngle[p]=(OCR4A-1200)/10;
+    }
+    return result;
+}
+#endif
+static bool valveMatches(uint8_t p,uint8_t v){
+#ifdef RB_REAL_VALVE
+    uint8_t target=(v==0?VALVE_CLOSE_ANGLE:(v==1||v==255?VALVE_OPEN_ANGLE:v));
+    return valveState[p]==target;
+#else
+    return valveState[p]==v;
+#endif
+}
 #ifdef RB_REAL_PUMP
 // All controller calls dispatch directly to real Pump.cpp through a Pump*.
 // Only synthetic physical inputs and passive DAC inspection live in this fixture.
@@ -78,7 +149,7 @@ struct PumpFixture : Pump {
     unsigned& speed;
     bool dry=false,flowEnabled=true,zeroTach=false;
     volatile uint8_t ticks=0;
-    unsigned fractionalTicks=0;
+    unsigned fractionalTicks=0, wraps=0;
     PumpFixture(uint8_t pin,bool channel):Pump(pin,channel),speed(dacSpeed[channel]){pumpTicks=&ticks;}
     void evolve(uint32_t ms){
         if(!speed || zeroTach)return;
@@ -86,7 +157,11 @@ struct PumpFixture : Pump {
         // tach count rather than zero; separate zero-tach case detects clog.
         fractionalTicks+=ms*(flowEnabled?125:1);
         unsigned n=fractionalTicks/1000;fractionalTicks%=1000;
+#ifdef RB_REAL_VALVE
+        wraps+=(unsigned(ticks)+n)/256;
+#else
         assert(unsigned(ticks)+n<=255);
+#endif
         ticks+=n;
     }
     float current() const {
@@ -180,17 +255,20 @@ void Power_Off(){Brewie_Reset();Close_All_Valves();powerOn=false;}
 
 static double massRaw=200;
 static bool waterFlow=true;
+static void advanceClock(uint32_t dt){
+    clockMs+=dt;
+    if(waterFlow && gpio[INLET_1]) massRaw+=0.035*dt;
+    massSensor=uint16_t(massRaw);
+    m.evolve(dt);b.evolve(dt);
+#ifdef RB_REAL_PUMP
+    mashPumpA=m.current();boilPumpA=b.current();
+#endif
+}
 static void advance(uint32_t ms){
     const uint32_t until=millis()+ms;
     while(millis()<until){
         const unsigned dt=std::min<uint32_t>(5,until-millis());
-        clockMs+=dt;
-        if(waterFlow && gpio[INLET_1]) massRaw+=0.035*dt; // synthetic 0.35 L/s at scale 100
-        massSensor=uint16_t(massRaw);
-        m.evolve(dt);b.evolve(dt);
-#ifdef RB_REAL_PUMP
-        mashPumpA=m.current();boilPumpA=b.current();
-#endif
+        advanceClock(dt);
         loop();
     }
 }
@@ -217,6 +295,9 @@ static void command(const std::string& payload){
     for(unsigned char c:frame)Serial.rx.push_back(c);
     // One byte per iteration through the real UART reader.
     advance(uint32_t((frame.size()+3)*5));
+#ifdef RB_REAL_VALVE
+    for(unsigned tries=0;!Serial.rx.empty() && tries<2500;++tries)advance(10);
+#endif
     check(Serial.rx.empty(),"RX drained");
     check(Serial.tx.find(expected,offset)!=std::string::npos,"real MCU ACK");
 }
@@ -252,7 +333,7 @@ static Recipe boil(int idx,int sec=10){
     auto r=recipe(idx,6,sec);route(r,0,120,0,1,0,1);r[STEP_BOIL_TEMP]=1000;return r;
 }
 static void inBoil(){
-    check(!spargeOverride && !brewieWaterFill && m.speed==0 && b.speed==120 && !valveState[VALVE_MASH_IN] && !valveState[VALVE_MASH_RET] && valveState[VALVE_BOIL_IN] && valveState[VALVE_BOIL_RET] && !gpio[INLET_1],"boil-only routing commands");
+    check(!spargeOverride && !brewieWaterFill && m.speed==0 && b.speed==120 && valveMatches(VALVE_MASH_IN,0) && valveMatches(VALVE_MASH_RET,0) && valveMatches(VALVE_BOIL_IN,1) && valveMatches(VALVE_BOIL_RET,1) && !gpio[INLET_1],"boil-only routing commands");
 }
 static void waitState(uint16_t to,uint32_t max=65000){
     auto from=events.size();
@@ -335,16 +416,16 @@ static void fullCycle(){
     check(controller.boilTarget==100,"hard boil target requested");
     send(hold);controller.boilReached=true;advance(3000);accept(7);inBoil();
     send(cool);accept(8,15000);
-    check(controller.cooling && controller.boilTarget==20 && valveState[VALVE_COOL] && m.speed==0,"cooling route requested");
+    check(controller.cooling && controller.boilTarget==20 && valveMatches(VALVE_COOL,1) && m.speed==0,"cooling route requested");
     send(drain);controller.boilReached=true;advance(3000);accept(9);
-    check(valveState[VALVE_OUTLET] && m.speed==0 && b.speed==220 && !controller.cooling,"outlet drain commanded");
+    check(valveMatches(VALVE_OUTLET,1) && m.speed==0 && b.speed==220 && !controller.cooling,"outlet drain commanded");
     send(end);b.dry=true;
 #ifdef RB_REAL_PUMP
     accept(10,65000);b.dry=false;
 #else
     advance(3000);accept(10);
 #endif
-    check(m.speed==0 && b.speed==0 && !valveState[VALVE_OUTLET],"end step commands stopped");
+    check(m.speed==0 && b.speed==0 && valveMatches(VALVE_OUTLET,0),"end step commands stopped");
     stop();
     std::cout<<"PASS boil heat/hard boil/hold -> cooling -> drain -> reset\n";
     check(Serial.tx.find("E007,")==std::string::npos && !spargeFlowFault,"no simulated spurious E007");
@@ -391,8 +472,8 @@ static void recordedRecipe(const char* path){
         else{
             check(m.speed==std::min(220,r[STEP_MASH_PUMP]) && b.speed==std::min(220,r[STEP_BOIL_PUMP]),"effective pump speed matches recipe");
             if(r[STEP_PRIMARY]!=6 || r[STEP_TIME]!=0){
-                check(valveState[VALVE_MASH_IN]==r[STEP_MASH_INLET] && valveState[VALVE_BOIL_IN]==r[STEP_BOIL_INLET] &&
-                      valveState[VALVE_MASH_RET]==r[STEP_MASH_RETURN] && valveState[VALVE_BOIL_RET]==r[STEP_BOIL_RETURN],"effective valve requests match recorded recipe");
+                check(valveMatches(VALVE_MASH_IN,r[STEP_MASH_INLET]) && valveMatches(VALVE_BOIL_IN,r[STEP_BOIL_INLET]) &&
+                      valveMatches(VALVE_MASH_RET,r[STEP_MASH_RETURN]) && valveMatches(VALVE_BOIL_RET,r[STEP_BOIL_RETURN]),"effective valve requests match recorded recipe");
             }
         }
         ++count;
@@ -453,6 +534,59 @@ static void manualThermalFault(){
     stop();
     std::cout<<"PASS powered manual thermal fault reporting and stop request\n";
 }
+#ifdef RB_REAL_VALVE
+static void valveDriverCase(){
+    boot();const uint8_t valve=VALVE_BOIL_IN;
+    const auto now=millis();
+    setValve(valve,0);
+    check(millis()==now,"repeat close is cached");
+    check(gpio[PWR_EN_SERVO]==LOW,"repeat valve command leaves servo power off");
+    std::cout<<"PASS repeated valve request servo power="<<gpio[PWR_EN_SERVO]<<std::endl;
+    setValve(valve,1);
+    check(valveMatches(valve,1)&&syntheticAngle[valve]==VALVE_OPEN_ANGLE&&OCR4A==1300,"open request PWM and synthetic angle");
+    uint32_t t=millis();setValve(valve,132);
+    check(millis()-t==800 && OCR4A==2520,"pinch command 800ms and PWM register");
+    setValve(valve,0);t=millis();setValve(valve,226);
+    check(valveMatches(valve,0)&&millis()==t&&gpio[PWR_EN_SERVO]==LOW,"invalid angle rejected without movement");
+    check(!rbActualSetValve(10,1)&&millis()==t,"invalid valve index rejected without movement");
+    std::cout<<"PASS invalid valve target cache="<<int(valveState[valve])
+             <<" PWM="<<OCR4A<<" servo_power="<<gpio[PWR_EN_SERVO]<<std::endl;
+    setValve(valve,0);valveCurrent[valve]=60;
+    setValve(valve,1);
+    const auto before=millis();setValve(valve,1);
+    std::cout<<"OBSERVATION intermediate-current command cached="<<int(valveState[valve])
+             <<" synthetic_angle="<<int(syntheticAngle[valve])
+             <<" error="<<int(valveError[valve])<<" retry_elapsed_ms="<<millis()-before<<std::endl;
+    valveCurrent[valve]=130;
+    stop();
+}
+static void overdueTimer(){
+    boot();auto r=recipe(0,6,1);route(r,0,0,1,1,1,1);
+    send(r);accept(0);
+    const auto remain=leftTime;const auto elapsed=millis()-statusTime;
+    check(elapsed>2000 && remain==1,"real valve changes overrun short timer");
+    advance(5);
+    std::cout<<"OBSERVATION short step remaining after "<<elapsed<<"ms blocking route setup="<<leftTime<<std::endl;
+    stop();
+}
+static void valveLowCurrent(){
+    boot();valveCurrent[VALVE_BOIL_IN]=10;
+    send(boil(0,300));accept(0);
+    const bool commanded=b.speed!=0;
+    const auto cached=valveState[VALVE_BOIL_IN],synthetic=syntheticAngle[VALVE_BOIL_IN];
+    std::cout<<"OBSERVATION low-current boil inlet cached="<<int(cached)<<" synthetic_angle="<<int(synthetic)
+             <<" pending_error="<<int(valveError[VALVE_BOIL_IN])<<" boil_DAC="<<b.speed<<std::endl;
+    advance(5000);
+    std::cout<<"OBSERVATION low-current subsequent state paused="<<brewiePause
+             <<" boil_DAC="<<b.speed<<" E209_reported="<<(Serial.tx.find("E209,")!=std::string::npos)<<std::endl;
+    if(commanded && cached!=synthetic)std::cout<<"RELEASE_BLOCKER new pump command preceded low-current valve fault handling"<<std::endl;
+    check(brewiePause && !b.speed && Serial.tx.find("E209,")!=std::string::npos,"existing low-current fault still pauses and reports");
+    const auto evidence=std::find_if(events.begin(),events.end(),[](const Event& e){
+        return e.id==RB_VALVE_FAULT && e.a==VALVE_BOIL_IN && e.b==1 && e.c==10 && e.d==VALVE_OPEN_ANGLE;});
+    check(evidence!=events.end(),"raw valve current and cached target fault logged");
+    valveCurrent[VALVE_BOIL_IN]=130;stop();
+}
+#endif
 #ifdef RB_REAL_PUMP
 // Independent checks on actual DAC frames and valve requests.
 static bool pinchAfter(size_t at){
@@ -565,12 +699,25 @@ int main(int argc,char** argv){
     else if(mode=="manual-drain-wait"){check(argc==3,"wait args");manualDrainWait(std::atoi(argv[2]));}
     else if(mode=="zero-tach"){check(argc==3,"zero tach args");zeroTachSparge(std::atoi(argv[2]));}
 #endif
+#ifdef RB_REAL_VALVE
+    else if(mode=="valve-driver")valveDriverCase();
+    else if(mode=="valve-low-current")valveLowCurrent();
+    else if(mode=="valve-timer")overdueTimer();
+#endif
     else if(mode=="heater")heaterFault();
     else if(mode=="manual-heater")manualThermalFault();
     else if(mode=="fill")fillInterrupt();
     else if(mode=="recorded"){check(argc==3,"recorded args");recordedRecipe(argv[2]);}
     else if(mode=="boundary"){check(argc==3,"boundary mode");boundaryFault(std::atoi(argv[2]));}
     else check(false,"unknown mode");
+#ifdef RB_REAL_VALVE
+    check(!pumpOutPinchesWhileActive,"intentional pump-out pinch occurs only after stopping pump");
+    uint32_t maxGap=0;
+    for(size_t i=1;i<statusTimes.size();i++)maxGap=std::max(maxGap,statusTimes[i]-statusTimes[i-1]);
+    std::cout<<"VALVE_TIMING mode="<<mode<<" moves="<<moves<<" movement_ms="<<movementMs
+             <<" active_moves="<<activeValveMoves<<" active_ms="<<activeValveMs<<" pinch_while_active="<<pumpOutPinchesWhileActive
+             <<" max_status_gap_ms="<<maxGap<<" tach_wraps="<<(m.wraps+b.wraps)<<std::endl;
+#endif
     if(const char* path=std::getenv("RB_SIM_TRACE")){
         // Flush remaining diagnostic queue via the real periodic status writer.
         advance(8000);

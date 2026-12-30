@@ -14,7 +14,10 @@ parser.add_argument("--history",type=Path,action="append",default=[])
 parser.add_argument("--sanitize",action="store_true")
 parser.add_argument("--real-pump",action="store_true",help="link production Pump.cpp to the same scheduler harness")
 
+parser.add_argument("--real-valve",action="store_true",help="also compile production Valves.cpp and model blocking servo time")
 args=parser.parse_args()
+if args.real_valve:
+    args.real_pump=True
 if args.sanitize:
     # LeakSanitizer cannot attach in some sandboxed executors. Address and
     # undefined-behavior checks remain enabled and terminate on errors.
@@ -54,11 +57,15 @@ struct MockSPI {
 };
 extern MockSPI SPI;
 """)
+    if args.real_valve:
+        with (p/"Arduino.h").open("a") as f:
+            f.write("#define A12 66\n")
     exe=p/"sim"
     subprocess.run(["g++","-std=c++17","-O1","-g","-Wno-write-strings",
                     *(["-fsanitize=address,undefined","-fno-omit-frame-pointer","-no-pie"] if args.sanitize else []),
                     "-I"+str(p),"-IReBrewie","tests/full_brew_simulator.cpp",
                     *(["-DRB_REAL_PUMP","ReBrewie/Pump.cpp"] if args.real_pump else []),
+                    *(["-DRB_REAL_VALVE"] if args.real_valve else []),
                     "-o",str(exe)],check=True)
     trace=p/"full.trace"
     subprocess.run([str(exe),"full"],check=True,env={**os.environ,"RB_SIM_TRACE":str(trace)})
@@ -89,6 +96,10 @@ extern MockSPI SPI;
             subprocess.run([str(exe),"manual-drain-wait",str(channel)],check=True)
         for state in (3,5):
             subprocess.run([str(exe),"zero-tach",str(state)],check=True)
+    if args.real_valve:
+        subprocess.run([str(exe),"valve-driver"],check=True)
+        subprocess.run([str(exe),"valve-low-current"],check=True)
+        subprocess.run([str(exe),"valve-timer"],check=True)
     for history in args.history:
         rows=re.findall(r'\| serial \| debug \| write data: "(P103 [^"\r\n]+)"',history.read_text(errors="replace"))
         assert rows,history

@@ -23,3 +23,4 @@ jobs:
       - run: python3 tests/full_brew_simulation.py --sanitize
       - run: python3 tests/pump_driver_simulation.py
       - run: python3 tests/full_brew_simulation.py --real-pump --sanitize
+      - run: python3 tests/full_brew_simulation.py --real-valve --sanitize

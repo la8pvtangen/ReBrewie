@@ -9,11 +9,15 @@ uint8_t Valve_Bitmask[10]         = { 0x04,   0x08,   0x20,   0x40,   0x20,   0x
 #endif
 uint8_t valveState[10]            = {    1,      1,      1,      1,      1,      1,      1,      1,      1,      1 };
 uint8_t valveError[10]            = {    0,      0,      0,      0,      0,      0,      0,      0,      0,      0 };
+uint16_t valveLastCurrent[10] = {0};
 uint8_t valvePWM = 0;
 uint8_t valveCount = 0;
 
 bool setValve(uint8_t valve, uint8_t angle) {
-  digitalWrite(PWR_EN_SERVO, HIGH);
+  if (valve >= 10) {
+    Serial.println("!Bad Valve Index");
+    return false;
+  }
   uint16_t setAngle = 0;
 
   // Use 0 and 1 to mean closed and open, but also allow for custom angles for higher values
@@ -28,9 +32,11 @@ bool setValve(uint8_t valve, uint8_t angle) {
     setAngle = VALVE_OPEN_ANGLE;
   } else {
     Serial.println("!Bad Valve Setpoint");
+    return false;
   }
 
   if (valveState[valve] != setAngle) {
+    digitalWrite(PWR_EN_SERVO, HIGH);
     valvePWM = valve;
     TCNT4 = ICR4;
     OCR4A = 1200 + (uint16_t)(setAngle*10);
@@ -54,6 +60,7 @@ bool setValve(uint8_t valve, uint8_t angle) {
     delay(150);
     TIMSK4 &= ~(_BV(TOIE4) + _BV(OCIE4A));
     valveI = (uint16_t)(valveSum/valveSamples);
+    valveLastCurrent[valve] = valveI;
     //Serial.println(valveI);
     if (valveI < 30) {
       // Valve likely unplugged/broken
@@ -64,6 +71,9 @@ bool setValve(uint8_t valve, uint8_t angle) {
       valveError[valve] = 0;
     }
     valveState[valve] = setAngle;
+    digitalWrite(PWR_EN_SERVO, LOW);
+  } else {
+    // Cached commands do not need servo power.
     digitalWrite(PWR_EN_SERVO, LOW);
   }
   return valveState[valve] > VALVE_CLOSE_ANGLE;
@@ -80,3 +90,4 @@ ISR(TIMER4_OVF_vect){
   *Valve_Port[valvePWM] |= Valve_Bitmask[valvePWM];
   sei();
 }
+
