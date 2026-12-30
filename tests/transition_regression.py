@@ -14,8 +14,10 @@ int inlet[2]={1,1};
 void digitalWrite(int p,int v){inlet[p]=v;}
 struct Pump {int speed=0;void setPumpSpeed(int v){speed=v;}} m,b;
 Pump *mashPump=&m,*boilPump=&b;
-int calls=0;
-void Process_Step(){assert(!spargeOverride && !brewieWaterFill);assert(m.speed==0 && b.speed==0);calls++;b.speed=120;stepActive=true;}
+int calls=0, resets=0;
+void Run_Sparge(){assert(!spargeOverride && !brewieWaterFill);resets++;}
+void Fill_Boil_Tank(){assert(!spargeOverride && !brewieWaterFill);resets++;}
+void Process_Step(){assert(resets==2);assert(!spargeOverride && !brewieWaterFill);assert(m.speed==0 && b.speed==0);calls++;b.speed=120;stepActive=true;}
 '''
 suffix=r'''
 int main(){
@@ -23,7 +25,7 @@ int main(){
   bool manual=scenario<3;
   spargeOverride=scenario%3!=2;brewieWaterFill=scenario%3==2;
   m.speed=scenario%3==0?100:0;b.speed=scenario%3==1?100:0;
-  inlet[0]=inlet[1]=1;stepActive=true;newStep=false;calls=0;
+  inlet[0]=inlet[1]=1;stepActive=true;newStep=false;calls=0;resets=0;
   if(manual){Next();assert(!stepActive && !spargeOverride && !brewieWaterFill);assert(!m.speed && !b.speed && !inlet[0] && !inlet[1]);Step_Change();assert(calls==0);}
   else stepActive=false;
   newStep=true;brewieStepBuffer[0]=7;Step_Change();
