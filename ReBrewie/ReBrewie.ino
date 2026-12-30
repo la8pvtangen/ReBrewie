@@ -32,6 +32,7 @@ bool newCommand = false;
 bool brewiePause = false;
 bool stepActive = false;
 bool spargeOverride = false;
+bool spargeFlowFault = false;
 bool brewieWaterFill = false;
 bool waterFilled = false;
 bool brewing = false;
@@ -377,6 +378,10 @@ void Brewie_Command_Decode() {
       }
     } else if (brewieData[3] == '2') {
       if (commandNum == 0) {            // Start
+        if (spargeFlowFault) {
+          Serial.println("!Start blocked: unresolved sparge flow fault");
+          Brewie_Pause();
+        } else {
         //statusTime = millis();
         totalTime = 0;
         brewing = true;
@@ -386,9 +391,14 @@ void Brewie_Command_Decode() {
         digitalWrite(POWER_FAN, HIGH);
         brewie->Start();
         EnableNotifications(true);
+        }
       } else if (commandNum == 1) {     // Pause
         Brewie_Pause();
       } else if (commandNum == 2) {     // Continue
+        if (spargeFlowFault) {
+          Serial.println("!Resume blocked: unresolved sparge flow fault");
+          Brewie_Pause();
+        } else {
         brewing = true;
         brewiePause = false;
         if (safetyShutdown || errorNotification) {
@@ -403,6 +413,7 @@ void Brewie_Command_Decode() {
         Process_Step();
         digitalWrite(VENT_FAN, HIGH);
         digitalWrite(POWER_FAN, HIGH);
+        }
       } else if (commandNum == 4) {     // Next step
         if (brewieStepRequestFlag == false || lastStep == true) {
           // Stop autonomous transfer before releasing its ownership.
@@ -524,7 +535,7 @@ void Brewie_Step() {
 }
 
 void Step_Change() {
-  if (brewing) {
+  if (brewing && !spargeFlowFault) {
     if (!stepActive && newStep) {
       if (brewieStepBuffer[0] >= 0) {
         for (uint8_t go = 0; go < 22; go++) {
@@ -1092,6 +1103,7 @@ void Run_Sparge() {
           boilPump->setPumpSpeed(0);
           spargeOverride = false;
           spargeStep = 0;
+          spargeFlowFault = true;
           Brewie_Pause();
           Serial.println("!Sparge flow timeout");
         }
@@ -1116,6 +1128,7 @@ void Run_Sparge() {
           boilPump->setPumpSpeed(0);
           spargeOverride = false;
           spargeStep = 0;
+          spargeFlowFault = true;
           Brewie_Pause();
           Serial.println("!Sparge flow timeout");
         }
@@ -1902,6 +1915,7 @@ void Close_All_Valves() {
 }
 
 void Brewie_Reset() {
+  spargeFlowFault = false;
   currStep = -1;
   brewieStep[0] = -1;
   brewieStepBuffer[0] = -1;
