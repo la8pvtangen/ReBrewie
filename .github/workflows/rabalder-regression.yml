@@ -13,3 +13,5 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 tests/sparge_regression.py
+
+      - run: python3 tests/transition_regression.py
