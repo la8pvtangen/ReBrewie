@@ -3,6 +3,7 @@ s=pathlib.Path("ReBrewie/ReBrewie.ino").read_text()
 manual=s.split("} else if (commandNum == 4) {     // Next step",1)[1].split("} else if (commandNum == 5)",1)[0]
 auto=s[s.index("void Step_Change() {"):s.index("void Process_Step() {")]
 prefix=r'''
+#include <cstdint>
 #include <cstdio>
 #include <cassert>
 bool brewieStepRequestFlag=false,lastStep=false,requestNextStep=false,stepActive=true,brewieWaterFill=false,spargeOverride=true;
