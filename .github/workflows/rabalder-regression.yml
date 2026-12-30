@@ -1,0 +1,15 @@
+name: Rabalder offline regression
+on:
+  push:
+    branches: [rabalder/dev]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  sparge:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 tests/sparge_regression.py
