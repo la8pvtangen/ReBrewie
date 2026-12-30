@@ -1056,7 +1056,12 @@ void Run_Sparge() {
           setValve(VALVE_BOIL_IN, VALVE_CLOSE);
           spargeTime = millis();
         } else if (millis() - spargeTime > 60000) {
-          spargeStep++;
+          mashPump->setPumpSpeed(0);
+          boilPump->setPumpSpeed(0);
+          spargeOverride = false;
+          spargeStep = 0;
+          Brewie_Pause();
+          Serial.println("!Sparge flow timeout");
         }
         break;
       case 4:
@@ -1075,7 +1080,12 @@ void Run_Sparge() {
         if (boilPump->pumpFlow() > 2000) {
           spargeStep++;
         } else if (millis() - spargeTime > 60000) {
-          spargeStep++;
+          mashPump->setPumpSpeed(0);
+          boilPump->setPumpSpeed(0);
+          spargeOverride = false;
+          spargeStep = 0;
+          Brewie_Pause();
+          Serial.println("!Sparge flow timeout");
         }
         break;
       case 6:
