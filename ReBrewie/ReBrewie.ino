@@ -541,6 +541,9 @@ void Step_Change() {
         }
         spargeOverride = false;
         brewieWaterFill = false;
+        // Reset internal state while both autonomous modes are inactive.
+        Run_Sparge();
+        Fill_Boil_Tank();
         leftTime = brewieStep[STEP_TIME];
         stepTime = 0;
         brewiePause = false;
@@ -739,6 +742,12 @@ bool Step_Complete() {
           break;
         case 6: // Run until time complete
           if (leftTime == 0) {
+            if (spargeOverride) {
+              mashPump->setPumpSpeed(0);
+              boilPump->setPumpSpeed(0);
+              digitalWrite(INLET_1, LOW);
+              digitalWrite(INLET_2, LOW);
+            }
             stepActive = false;
             spargeOverride = false;
           }
