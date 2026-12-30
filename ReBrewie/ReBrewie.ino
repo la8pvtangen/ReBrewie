@@ -150,7 +150,7 @@ void loop() {
   }
   Brewie_Status();
 #if RB_DIAGNOSTICS
-  rbDiagnostics.drain(Serial, millis(), currStep);
+  if (!Serial.available()) rbDiagnostics.drain(Serial, millis(), currStep);
 #endif
 }
 
@@ -289,7 +289,12 @@ void Brewie_Status_Write() {
 
   brewieLength += sprintf(&statusMessage[brewieLength], "\r\n");
   
+#if RB_DIAGNOSTICS
+  const size_t rbStatusWritten = Serial.print(statusMessage);
+  rbDiagnostics.noteStatus(statusMessage, brewieLength, rbStatusWritten, millis());
+#else
   Serial.print(statusMessage);
+#endif
 }
 
 void Brewie_Command_Decode() {
@@ -396,7 +401,7 @@ void Brewie_Command_Decode() {
         digitalWrite(POWER_FAN, HIGH);
         brewie->Start();
         EnableNotifications(true);
-        RBLog(RB_IDENTITY, 8, mcuVersion, (RB_BUILD_ID >> 16), RB_BUILD_ID & 0xFFFF);
+        RBLog(RB_IDENTITY, 9, mcuVersion, (RB_BUILD_ID >> 16), RB_BUILD_ID & 0xFFFF);
         RBLog(RB_START, 1, 0);
         }
       } else if (commandNum == 1) {     // Pause
@@ -1906,7 +1911,7 @@ void Initialize_2560() {
   digitalWrite(DRAIN_LIGHT, LOW);
   
   Serial.begin(115200);
-  RBLog(RB_IDENTITY, 8, mcuVersion, (RB_BUILD_ID >> 16), RB_BUILD_ID & 0xFFFF);
+  RBLog(RB_IDENTITY, 9, mcuVersion, (RB_BUILD_ID >> 16), RB_BUILD_ID & 0xFFFF);
   DDRE |= 0x02;
   PORTE &= ~0x02;
 

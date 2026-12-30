@@ -19,3 +19,4 @@ jobs:
       - run: python3 tests/resume_regression.py
 
       - run: python3 tests/diagnostics_regression.py
+      - run: python3 tests/frontend_protocol_replay.py

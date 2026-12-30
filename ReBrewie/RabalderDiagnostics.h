@@ -1,5 +1,6 @@
 #pragma once
 #include <stdint.h>
+#include <stddef.h>
 
 // Main-loop-only, best-effort data. Never called from an ISR.
 // The existing acknowledgement, status and notification frames are unchanged.
@@ -29,6 +30,12 @@ class RBDiagnostics {
   Record queue[Capacity];
   uint8_t head=0, count=0;
   uint32_t seq=0, dropped=0;
+  // 4.1.0 resets its serial watchdog on every complete line, including debug.
+  // Never allow diagnostics to act as a separate heartbeat.
+  uint32_t statusAt=0;
+  uint8_t statusBudget=0;
+  static const uint8_t StatusWindowMs=25;
+  static const uint8_t FramesPerStatus=3;
 
   static void hex(char*& p, uint32_t v, uint8_t digits) {
     while (digits) {
@@ -65,16 +72,28 @@ public:
     r.values[0]=a; r.values[1]=b; r.values[2]=c; r.values[3]=d;
     ++count;
   }
+  // Called only for the existing status writer, after its normal Serial.print().
+  // A short write or missing CRLF must not open a diagnostic window.
+  void noteStatus(const char* frame, size_t expected, size_t written, uint32_t ms) {
+    statusBudget=0;
+    if (expected==written && expected>=3 &&
+        frame[expected-2]=='\r' && frame[expected-1]=='\n') {
+      statusAt=ms;
+      statusBudget=FramesPerStatus;
+    }
+  }
   template<class Port>
   void drain(Port& port, uint32_t ms, int16_t step) {
+    if (!statusBudget) return;
+    if (uint32_t(ms-statusAt)>=StatusWindowMs) { statusBudget=0; return; }
     // Never wait for UART space; at most one complete line per main-loop call.
     if (count) {
-      if (emit(port,queue[head])) { head=(head+1)%Capacity; --count; }
+      if (emit(port,queue[head])) { head=(head+1)%Capacity; --count; --statusBudget; }
     } else if (dropped) {
       Record r={seq+1,ms,static_cast<uint16_t>(step),
                 {static_cast<uint16_t>(dropped>>16),static_cast<uint16_t>(dropped),0,0},
                 RB_DROPPED};
-      if (emit(port,r)) { ++seq; dropped=0; }
+      if (emit(port,r)) { ++seq; dropped=0; --statusBudget; }
     }
   }
 };

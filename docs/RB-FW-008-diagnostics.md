@@ -1,5 +1,7 @@
 # RB-FW-008 — diagnostic logging (DEV / offline qualification)
 
+Transport update: RB-FW-009 adds a status-linked transmission gate; see [frontend protocol review](RB-FW-009-frontend-protocol.md).
+
 Purpose: make the existing FIX-001–007 routes and state transitions observable when reviewing a brew log. No heater threshold, fault notification, acknowledgement, pump/valve decision, or pause behavior is changed. No deployment is authorized by this source change.
 
 ## Capturing and interpreting
@@ -10,7 +12,7 @@ Run on the PC with a downloaded *existing* brew log (does not access either Brew
 
     python3 tools/rb_log_decode.py brewing_example.log
 
-The decoder shows the host timestamp (if present), sequence number, MCU milliseconds since boot, recipe index and decoded payload. It reports malformed frames, sequence gaps and explicit dropped counts; it exits with status 2 when no records or warnings exist. Do not treat absence of an event as proof that the action did not occur. A complete log and independent physical verification are necessary for validation.
+The decoder shows the host timestamp (if present), sequence number, MCU milliseconds since boot, recipe index and decoded payload. It reports malformed frames, sequence gaps and explicit dropped counts; it exits with status 2 when no records exist or any warnings are raised. Do not treat absence of an event as proof that the action did not occur. A complete log and independent physical verification are necessary for validation.
 
 ## What to look for
 

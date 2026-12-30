@@ -21,7 +21,12 @@ int main(){
   RBDiagnostics log; Port port;
   log.log(0,-1,RB_IDENTITY,8,7,0xABCD,0x1234);
   log.log(1,7,RB_CALIBRATION,1,0,uint16_t(-42));
-  log.drain(port,2,7);
+  // No normal status means no diagnostic traffic.
+  port.space=63; log.drain(port,2,7); assert(port.bytes.empty());
+  const char status[]="0\t1\tV7\r\n";
+  auto mark=[&](uint32_t ms){log.noteStatus(status,sizeof(status)-1,sizeof(status)-1,ms);};
+  mark(2);
+  port.space=0; log.drain(port,2,7);
   assert(port.bytes.empty());
   port.space=51; log.drain(port,2,7); assert(port.bytes.empty());
   port.space=63; log.drain(port,2,7); assert(port.bytes.size()==52);
@@ -30,9 +35,12 @@ int main(){
   // Fill queue and force overflow. Preserve FIFO and explicitly report lost events.
   for(int i=0;i<15;i++) log.log(100+i,7,RB_NEXT,1);
   port.space=0; log.drain(port,200,7); assert(port.bytes.size()==104);
-  for(int i=0;i<12;i++){port.space=63;log.drain(port,201+i,7);}
+  for(int i=0;i<12;i++){
+    if(i%3==0) mark(201+i);
+    port.space=63;log.drain(port,201+i,7);
+  }
   assert(port.bytes.size()==52*14);
-  port.space=63;log.drain(port,300,7);
+  mark(300);port.space=63;log.drain(port,300,7);
   assert(port.bytes.size()==52*15);
   port.space=63;log.drain(port,301,7);assert(port.bytes.size()==52*15);
   log.log(302,8,RB_EFFECTIVE_PUMPS,0,120,0,0);
