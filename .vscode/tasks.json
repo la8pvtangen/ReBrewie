@@ -1,0 +1,141 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "DEV: Setup environment",
+      "type": "process",
+      "command": "python3",
+      "args": [
+        "tools/dev_environment.py",
+        "setup"
+      ],
+      "windows": {
+        "command": "powershell.exe",
+        "args": [
+          "-NoProfile",
+          "-ExecutionPolicy",
+          "Bypass",
+          "-File",
+          "${workspaceFolder}/scripts/Setup-DevEnvironment.ps1",
+          "-Native"
+        ]
+      },
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "DEV: Verify environment",
+      "type": "process",
+      "command": "python3",
+      "args": [
+        "tools/dev_environment.py",
+        "verify"
+      ],
+      "windows": {
+        "command": "powershell.exe",
+        "args": [
+          "-NoProfile",
+          "-ExecutionPolicy",
+          "Bypass",
+          "-File",
+          "${workspaceFolder}/scripts/Test-DevEnvironment.ps1",
+          "-Native"
+        ]
+      },
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "DEV: Build B20Plus (two clean builds)",
+      "type": "process",
+      "command": "python3",
+      "args": [
+        "tools/dev_environment.py",
+        "build"
+      ],
+      "windows": {
+        "command": "powershell.exe",
+        "args": [
+          "-NoProfile",
+          "-ExecutionPolicy",
+          "Bypass",
+          "-File",
+          "${workspaceFolder}/scripts/Build-Firmware.ps1",
+          "-Native"
+        ]
+      },
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "group": {
+        "kind": "build",
+        "isDefault": true
+      },
+      "problemMatcher": [
+        "$gcc"
+      ]
+    },
+    {
+      "label": "DEV: All regressions",
+      "type": "process",
+      "command": "python3",
+      "args": [
+        "tools/dev_environment.py",
+        "test"
+      ],
+      "windows": {
+        "command": "powershell.exe",
+        "args": [
+          "-NoProfile",
+          "-ExecutionPolicy",
+          "Bypass",
+          "-File",
+          "${workspaceFolder}/scripts/Invoke-RegressionTests.ps1",
+          "-Native"
+        ]
+      },
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "group": {
+        "kind": "test",
+        "isDefault": true
+      },
+      "problemMatcher": [
+        "$gcc"
+      ]
+    },
+    {
+      "label": "DEV: Simulations (ASan + UBSan)",
+      "type": "process",
+      "command": "python3",
+      "args": [
+        "tools/dev_environment.py",
+        "simulate"
+      ],
+      "windows": {
+        "command": "powershell.exe",
+        "args": [
+          "-NoProfile",
+          "-ExecutionPolicy",
+          "Bypass",
+          "-File",
+          "${workspaceFolder}/scripts/Invoke-RegressionTests.ps1",
+          "-SimulationOnly",
+          "-Native"
+        ]
+      },
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "group": "test",
+      "problemMatcher": [
+        "$gcc"
+      ]
+    }
+  ]
+}

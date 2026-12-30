@@ -1,0 +1,187 @@
+{
+  "schema_version": 1,
+  "assignment": "RB-ENV-001",
+  "qualification_date": "2026-12-30",
+  "status": "CONDITIONAL GO",
+  "repository": "https://github.com/la8pvtangen/ReBrewie",
+  "branch": "rabalder/dev",
+  "qualified_source_commit": "1b8973f7f2c4dcded133e55bab9f3a1e4628068c",
+  "pins": {
+    "arduino_cli": "1.2.2",
+    "avr_core": "1.8.6",
+    "avr_gcc": "7.3.0-atmel3.6.1-arduino7",
+    "windows_host": {
+      "release": "20261215",
+      "archive": "llvm-mingw-20261215-ucrt-x86_64.zip",
+      "sha256": "3a8a99a53ba23f48e8f9c41214e3170a97aeb1b0b7d9dd2eb4e2c514669a2797"
+    },
+    "libraries": {
+      "OneWire": "2.3.8",
+      "DallasTemperature": "3.9.0"
+    },
+    "fqbn": "arduino:avr:mega:cpu=atmega2560",
+    "hardware_header": "B20Plus.h",
+    "upstream_ancestor": "eea949f6c73f2ffba4e056b86cfd1728909ca0ab"
+  },
+  "host": {
+    "os": "Windows 11 Pro 26H2 build 26300.10253 x64",
+    "powershell": "5.1.26100.10248 Desktop",
+    "git": "2.52.0.windows.1",
+    "github_cli": "2.102.0",
+    "python": "3.14.0",
+    "cpp_compiler": "clang version 23.1.8 (https://github.com/llvm/llvm-project.git 8bd1f7f0e77138b8a5a310dd1d74e74510aa32a3)",
+    "sanitizer_probes": "PASS: C++17, ASan and UBSan positive/negative runtime probes",
+    "stdio_compatibility_header": "tools/windows_host_stdio.h",
+    "vs_code": "1.151.1",
+    "extensions": {
+      "ms-vscode.cpptools": "1.35.6",
+      "ms-vscode.powershell": "2025.4.0",
+      "ms-vscode-remote.remote-wsl": "1.104.7"
+    }
+  },
+  "build": {
+    "avr_compiler": "avr-g++.exe (GCC) 7.3.0",
+    "build_property": "compiler.cpp.extra_flags=-DRB_BUILD_ID=0x1b8973f7UL",
+    "hardware_header": "B20Plus.h",
+    "compilation_database_target_verified": true,
+    "sizes": {
+      "flash_bytes": 43854,
+      "sram_bytes": 2339
+    },
+    "flash_limit": 253952,
+    "sram_limit": 8192,
+    "remaining_sram_bytes": 5853,
+    "clean_builds": 2,
+    "reproducible": true,
+    "intel_hex_record_checksums": "PASS",
+    "artifacts": [
+      {
+        "path": ".dev/native/artifacts/first/Rabalder-B20Plus-DEV-unvalidated.hex",
+        "sha256": "0d813ac51c7bee7d4b190baad26019ff85d253ff95073699a8a6bc4cca87b41e"
+      },
+      {
+        "path": ".dev/native/artifacts/repeat/Rabalder-B20Plus-DEV-unvalidated.hex",
+        "sha256": "0d813ac51c7bee7d4b190baad26019ff85d253ff95073699a8a6bc4cca87b41e"
+      }
+    ],
+    "usage": "DEV ONLY - unqualified for physical installation"
+  },
+  "regressions": {
+    "passed": 11,
+    "failed": 0,
+    "commands": [
+      {
+        "command": [
+          "tests/diagnostics_regression.py"
+        ],
+        "exit_code": 0,
+        "seconds": 1.07,
+        "log": ".dev/native/test-results/00-diagnostics_regression.log"
+      },
+      {
+        "command": [
+          "tests/frontend_protocol_replay.py"
+        ],
+        "exit_code": 0,
+        "seconds": 1.13,
+        "log": ".dev/native/test-results/01-frontend_protocol_replay.log"
+      },
+      {
+        "command": [
+          "tests/pump_driver_simulation.py"
+        ],
+        "exit_code": 0,
+        "seconds": 1.67,
+        "log": ".dev/native/test-results/02-pump_driver_simulation.log"
+      },
+      {
+        "command": [
+          "tests/recipe_preservation.py"
+        ],
+        "exit_code": 0,
+        "seconds": 0.93,
+        "log": ".dev/native/test-results/03-recipe_preservation.log"
+      },
+      {
+        "command": [
+          "tests/resume_regression.py"
+        ],
+        "exit_code": 0,
+        "seconds": 1.03,
+        "log": ".dev/native/test-results/04-resume_regression.log"
+      },
+      {
+        "command": [
+          "tests/sparge_regression.py"
+        ],
+        "exit_code": 0,
+        "seconds": 1.24,
+        "log": ".dev/native/test-results/05-sparge_regression.log"
+      },
+      {
+        "command": [
+          "tests/transition_regression.py"
+        ],
+        "exit_code": 0,
+        "seconds": 0.89,
+        "log": ".dev/native/test-results/06-transition_regression.log"
+      },
+      {
+        "command": [
+          "tests/valve_heater_interlock.py"
+        ],
+        "exit_code": 0,
+        "seconds": 0.68,
+        "log": ".dev/native/test-results/07-valve_heater_interlock.log"
+      },
+      {
+        "command": [
+          "tests/full_brew_simulation.py",
+          "--sanitize"
+        ],
+        "exit_code": 0,
+        "seconds": 6.71,
+        "log": ".dev/native/test-results/08-full_brew_simulation.log"
+      },
+      {
+        "command": [
+          "tests/full_brew_simulation.py",
+          "--real-pump",
+          "--sanitize"
+        ],
+        "exit_code": 0,
+        "seconds": 6.83,
+        "log": ".dev/native/test-results/09-full_brew_simulation.log"
+      },
+      {
+        "command": [
+          "tests/full_brew_simulation.py",
+          "--real-valve",
+          "--sanitize"
+        ],
+        "exit_code": 0,
+        "seconds": 7.68,
+        "log": ".dev/native/test-results/10-full_brew_simulation.log"
+      }
+    ]
+  },
+  "ci_comparison": {
+    "build_run": "https://github.com/la8pvtangen/ReBrewie/actions/runs/52779799345",
+    "regression_run": "https://github.com/la8pvtangen/ReBrewie/actions/runs/52779799516",
+    "conclusion": "success",
+    "raw_hex_sha256": "0d813ac51c7bee7d4b190baad26019ff85d253ff95073699a8a6bc4cca87b41e",
+    "byte_identical_with_local_hex": true,
+    "flash_and_sram_identical": true,
+    "host_difference": "Local host tests use Clang/Windows; CI uses GCC/Linux."
+  },
+  "limitations": [
+    "WSL 2.3.26.0 cannot start the newly registered Ubuntu distribution (E_UNEXPECTED).",
+    "Administrator updater failed; signed 3.0.5 MSI stalled before InstallInitialize and its client was stopped.",
+    "Local Linux host/build execution remains unqualified; native Windows is the verified backend."
+  ],
+  "firmware_source_modified": false,
+  "existing_tests_modified": false,
+  "github_actions_modified": false,
+  "main_branch_modified": false,
+  "physical_hardware_accessed": false
+}

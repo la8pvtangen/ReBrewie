@@ -1,0 +1,5 @@
+{
+  "files.associations": {"*.ino": "cpp"},
+  "files.watcherExclude": {"**/.dev/**": true},
+  "search.exclude": {"**/.dev": true}
+}

@@ -1,0 +1,14 @@
+{
+  "arduino_cli": "1.2.2",
+  "avr_core": "1.8.6",
+  "avr_gcc": "7.3.0-atmel3.6.1-arduino7",
+  "windows_host": {
+    "release": "20261215",
+    "archive": "llvm-mingw-20261215-ucrt-x86_64.zip",
+    "sha256": "3a8a99a53ba23f48e8f9c41214e3170a97aeb1b0b7d9dd2eb4e2c514669a2797"
+  },
+  "libraries": {"OneWire": "2.3.8", "DallasTemperature": "3.9.0"},
+  "fqbn": "arduino:avr:mega:cpu=atmega2560",
+  "hardware_header": "B20Plus.h",
+  "upstream_ancestor": "eea949f6c73f2ffba4e056b86cfd1728909ca0ab"
+}

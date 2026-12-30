@@ -1,0 +1,6 @@
+.dev/
+build/
+artifact/
+__pycache__/
+*.pyc
+.vscode/c_cpp_properties.json
