@@ -6,6 +6,7 @@ prefix=r'''
 #include <cassert>
 #include <cstdio>
 #include "rb_test_support.h"
+uint8_t thermalFaultLatch=0;
 bool spargeFlowFault=false,brewing=false,brewiePause=true,safetyShutdown=false,errorNotification=false,waterOverride=false,brewieStepRequestFlag=false;
 const uint8_t mcuVersion=7;
 int totalTime=0,acMeasure=0,processed=0,started=0,pauses=0,notifications=0;

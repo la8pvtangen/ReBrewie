@@ -8,6 +8,7 @@ prefix=r'''
 #include "rb_test_support.h"
 #include <cassert>
 bool brewieStepRequestFlag=false,lastStep=false,requestNextStep=false,stepActive=true,brewieWaterFill=false,spargeOverride=true;
+uint8_t thermalFaultLatch=0;
 bool spargeFlowFault=false;
 bool brewing=true,newStep=false,brewiePause=false,waterOverride=false;
 int brewieStep[22],brewieStepBuffer[22],leftTime=0,stepTime=0;

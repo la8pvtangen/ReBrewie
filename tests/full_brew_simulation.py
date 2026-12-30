@@ -54,7 +54,8 @@ with tempfile.TemporaryDirectory() as d:
         subprocess.run([str(exe),"fault",str(state)],check=True)
     subprocess.run([str(exe),"heater"],check=True)
     subprocess.run([str(exe),"fill"],check=True)
-    subprocess.run([str(exe),"boundary"],check=True)
+    for mode in (0,1,2):
+        subprocess.run([str(exe),"boundary",str(mode)],check=True)
     for history in args.history:
         rows=re.findall(r'\| serial \| debug \| write data: "(P103 [^"\r\n]+)"',history.read_text(errors="replace"))
         assert rows,history

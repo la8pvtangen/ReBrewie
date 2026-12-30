@@ -21,3 +21,4 @@ jobs:
       - run: python3 tests/diagnostics_regression.py
       - run: python3 tests/frontend_protocol_replay.py
       - run: python3 tests/full_brew_simulation.py --sanitize
+      - run: python3 tests/pump_driver_simulation.py

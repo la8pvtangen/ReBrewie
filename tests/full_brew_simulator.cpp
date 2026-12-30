@@ -106,6 +106,7 @@ bool Step_Complete();
 void Run_Sparge();
 void Fill_Boil_Tank();
 void Safety_Check();
+void Check_Qualified_Thermal_Faults();
 void Close_All_Valves();
 void Brewie_Reset();
 void Brewie_Pause();
@@ -329,18 +330,43 @@ static void recordedRecipe(const char* path){
     check(count>0,"recorded recipe not empty");
     stop();std::cout<<"PASS recorded command sequence "<<count<<" steps, "<<sparges<<" active sparge handoffs\n";
 }
-static void boundaryObservation(){
+static void boundaryFault(int mode){
     boot();auto r=recipe(0,6,300);route(r,70,0,1,0,1,0);r[STEP_MASH_TEMP]=650;send(r);accept(0);
     send(boil(1,300));
-    // Inject flag before an adjacent requested step handoff. This is a
-    // characterization of inherited behavior, NOT a desired fault policy.
-    // Time the synthetic event immediately before the existing status tick.
-    auto before=Serial.tx.size();
+    if(mode==1){
+        // A timed handoff already waiting to be reported.
+        requestNextStep=true;
+        stepActive=false;
+    }
+    if(mode==2){
+        EnableNotifications(false);
+        for(int i=0;i<4;i++)check(AddNotification("P303"),"normal queue full");
+        controller.coolingError=true;controller.boilError=true;
+    }
+    const auto before=Serial.tx.size();
     controller.mashError=true;
-    command("P204");advance(1200);
-    bool reported=Serial.tx.find("E007,",before)!=std::string::npos;
-    std::cout<<"OBSERVATION transition-adjacent E007 flag: "<<(reported?"reported":"not reported")<<"; manual stop follows\n";
+    if(mode==0)command("P204");
+    else advance(5);
+    check(thermalFaultLatch==(mode==2?7:2),"thermal fault mask");
+    check(brewiePause && !brewing && safetyShutdown && !m.speed && !b.speed &&
+          controller.mashTarget==0 && controller.boilTarget==0 &&
+          !gpio[INLET_1] && !gpio[INLET_2],"qualified fault shuts down");
+    check(!requestNextStep && !brewieStepRequestFlag,"handoff cancelled");
+    advance(2200);
+    check(Serial.tx.find("E007,",before)!=std::string::npos,"E007 delivered despite handoff or queue congestion");
+    if (mode==2) {
+        check(Serial.tx.find("E006,",before)!=std::string::npos && Serial.tx.find("E008,",before)!=std::string::npos,"all simultaneous faults delivered");
+        check(Serial.tx.find("P303,P303,P303,P303,",before)!=std::string::npos,"normal notification queue preserved");
+    }
+    check(!pendingThermalFaults,"fault sent once");
+    check(!eventSeen(RB_STEP_ACCEPT,1,0),"buffered next step not accepted");
+    command("P200");command("P202");command("P124");command("P204");
+    advance(1200);
+    check(!brewing && !m.speed && !b.speed && thermalFaultLatch,"restart and direct outputs blocked");
+    check(eventSeen(RB_THERMAL_BLOCK,thermalFaultLatch,202),"resume block recorded");
     stop();
+    check(!thermalFaultLatch && !pendingThermalFaults,"explicit reset clears latch");
+    std::cout<<"PASS qualified fault boundary scenario "<<mode<<" -> shutdown, status delivery, reset required\n";
 }
 static void fillInterrupt(){
     boot();auto r=recipe(0,1,180);r[STEP_WATER]=80;send(r);accept(0);send(boil(1,300));
@@ -357,7 +383,7 @@ int main(int argc,char** argv){
     else if(mode=="heater")heaterFault();
     else if(mode=="fill")fillInterrupt();
     else if(mode=="recorded"){check(argc==3,"recorded args");recordedRecipe(argv[2]);}
-    else if(mode=="boundary")boundaryObservation();
+    else if(mode=="boundary"){check(argc==3,"boundary mode");boundaryFault(std::atoi(argv[2]));}
     else check(false,"unknown mode");
     if(const char* path=std::getenv("RB_SIM_TRACE")){
         // Flush remaining diagnostic queue via the real periodic status writer.

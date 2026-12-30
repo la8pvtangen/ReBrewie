@@ -39,6 +39,10 @@ bool waterFilled = false;
 bool brewing = false;
 bool fanOverride = false;
 bool safetyShutdown = false;
+// Qualified thermal faults survive recipe handoffs and notification congestion.
+// Bit 0: cooling E006, bit 1: mash E007, bit 2: boil E008.
+uint8_t thermalFaultLatch = 0;
+uint8_t pendingThermalFaults = 0;
 bool waterOverride = false;
 bool fastWaterReadings = false;
 bool brewieStepRequestFlag = false;
@@ -127,6 +131,7 @@ void loop() {
   if (powerOn) {
     Process_Sensors();
     brewie->Temperature_Control();
+    Check_Qualified_Thermal_Faults();
     if (digitalRead(POWER_BUTTON) == HIGH) {
       powerButton = true;
     }
@@ -241,12 +246,24 @@ void Brewie_Status_Write() {
   } else {
     brewieLength  = sprintf(statusMessage, "%d\t%u\t%u\t%u\t", currStep, totalTime, stepTime, leftTime);
   }
-  if (requestNextStep) {
+  uint8_t reportedThermalFaults = 0;
+  if (requestNextStep && !thermalFaultLatch) {
     requestNextStep = false;
     brewieLength += sprintf(&statusMessage[brewieLength], "P103,");
   } else {
+    uint8_t slots = notificationCount;
     for(uint8_t x = 0; x < notificationCount; x++) {
       brewieLength += sprintf(&statusMessage[brewieLength], "%s,", brewieMessage[x]);
+    }
+    // Preserve the existing four-code limit. A full normal queue defers,
+    // rather than discards, latched fault reporting.
+    for (uint8_t i = 0; i < 3 && slots < 4; ++i) {
+      const uint8_t bit = 1 << i;
+      if (pendingThermalFaults & bit) {
+        brewieLength += sprintf(&statusMessage[brewieLength], "E00%d,", 6 + i);
+        reportedThermalFaults |= bit;
+        ++slots;
+      }
     }
   }
   brewieLength += sprintf(&statusMessage[brewieLength], "V%d\t", mcuVersion);
@@ -289,11 +306,12 @@ void Brewie_Status_Write() {
 
   brewieLength += sprintf(&statusMessage[brewieLength], "\r\n");
   
-#if RB_DIAGNOSTICS
   const size_t rbStatusWritten = Serial.print(statusMessage);
+  if (rbStatusWritten == brewieLength) {
+    pendingThermalFaults &= ~reportedThermalFaults;
+  }
+#if RB_DIAGNOSTICS
   rbDiagnostics.noteStatus(statusMessage, brewieLength, rbStatusWritten, millis());
-#else
-  Serial.print(statusMessage);
 #endif
 }
 
@@ -309,6 +327,12 @@ void Brewie_Command_Decode() {
     uint8_t commandNum = (brewieData[4]-0x30)*10+(brewieData[5]-0x30);
   
     if (brewieData[3] == '1') {
+      // A latched thermal fault requires the existing reset path. Do not
+      // let direct output commands or buffered recipes undo the shutdown.
+      if (thermalFaultLatch) {
+        RBLog(RB_THERMAL_BLOCK, thermalFaultLatch, 100 + commandNum);
+        return;
+      }
       if (commandNum == 3) {
         Brewie_Step();
       } else if (commandNum == 10) {
@@ -387,8 +411,9 @@ void Brewie_Command_Decode() {
       }
     } else if (brewieData[3] == '2') {
       if (commandNum == 0) {            // Start
-        if (spargeFlowFault) {
-          Serial.println("!Start blocked: unresolved sparge flow fault");
+        if (spargeFlowFault || thermalFaultLatch) {
+          if (thermalFaultLatch) RBLog(RB_THERMAL_BLOCK, thermalFaultLatch, 200);
+          Serial.println("!Start blocked: unresolved fault");
           Brewie_Pause();
           RBLog(RB_START, 0, 1);
         } else {
@@ -401,14 +426,15 @@ void Brewie_Command_Decode() {
         digitalWrite(POWER_FAN, HIGH);
         brewie->Start();
         EnableNotifications(true);
-        RBLog(RB_IDENTITY, 9, mcuVersion, (RB_BUILD_ID >> 16), RB_BUILD_ID & 0xFFFF);
+        RBLog(RB_IDENTITY, 11, mcuVersion, (RB_BUILD_ID >> 16), RB_BUILD_ID & 0xFFFF);
         RBLog(RB_START, 1, 0);
         }
       } else if (commandNum == 1) {     // Pause
         Brewie_Pause();
       } else if (commandNum == 2) {     // Continue
-        if (spargeFlowFault) {
-          Serial.println("!Resume blocked: unresolved sparge flow fault");
+        if (spargeFlowFault || thermalFaultLatch) {
+          if (thermalFaultLatch) RBLog(RB_THERMAL_BLOCK, thermalFaultLatch, 202);
+          Serial.println("!Resume blocked: unresolved fault");
           Brewie_Pause();
           RBLog(RB_RESUME, 0, 1);
         } else {
@@ -429,7 +455,7 @@ void Brewie_Command_Decode() {
         RBLog(RB_RESUME, 1, 0);
         }
       } else if (commandNum == 4) {     // Next step
-        if (brewieStepRequestFlag == false || lastStep == true) {
+        if (!thermalFaultLatch && (brewieStepRequestFlag == false || lastStep == true)) {
           // Stop autonomous transfer before releasing its ownership.
           if (spargeOverride || brewieWaterFill) {
             mashPump->setPumpSpeed(0);
@@ -553,7 +579,7 @@ void Brewie_Step() {
 }
 
 void Step_Change() {
-  if (brewing && !spargeFlowFault) {
+  if (brewing && !spargeFlowFault && !thermalFaultLatch) {
     if (!stepActive && newStep) {
       if (brewieStepBuffer[0] >= 0) {
         for (uint8_t go = 0; go < 22; go++) {
@@ -1659,26 +1685,33 @@ void Safety_Check() {
       }
     }
 
-    // If heaters seem off for more than a second or so, increment counter
-    if (brewie->ReadMashError()) {
-      safetyShutdown = true;
-      if (AddNotification("E007")) {
-        Brewie_Pause();
-      }
-    }
-    if (brewie->ReadBoilError()) {
-      safetyShutdown = true;
-      if (AddNotification("E008")) {
-        Brewie_Pause();
-      }
-    }
-    if (brewie->ReadCoolingError()) {
-      safetyShutdown = true;
-      if (AddNotification("E006")) {
-        Brewie_Pause();
-      }
-    }
   }
+}
+
+// Read already-qualified flags before any recipe commands can reset them.
+// This does not change the driver-level fault qualification.
+void Check_Qualified_Thermal_Faults() {
+  if (!brewing || currStep < 0 || brewiePause) return;
+  uint8_t faults = 0;
+  if (brewie->ReadCoolingError()) faults |= 1;
+  if (brewie->ReadMashError()) faults |= 2;
+  if (brewie->ReadBoilError()) faults |= 4;
+  if (!faults) return;
+
+  thermalFaultLatch |= faults;
+  pendingThermalFaults |= faults;
+  safetyShutdown = true;
+  errorNotification = true;
+  RBLog(RB_THERMAL_FAULT, faults, requestNextStep, brewieStepRequestFlag, notificationCount);
+  // Stop regardless of notification queue capacity or configuration.
+  Brewie_Pause();
+  requestNextStep = false;
+  brewieStepRequestFlag = false;
+  stepChangeState = 0;
+  stepActive = false;
+  brewing = false;
+  brewieWaterFill = false;
+  spargeOverride = false;
 }
 
 void Brewie_Status() {
@@ -1702,7 +1735,7 @@ void Brewie_Status() {
         if (leftTime >= extraTime) {
           leftTime -= extraTime;
         }
-      } else {
+      } else if (!pendingThermalFaults) {
         currStep = -2;
       }
     }
@@ -1722,6 +1755,7 @@ void Brewie_Status() {
 
     Process_Temperature();
     brewie->Temperature_Average();
+    Check_Qualified_Thermal_Faults();
     
     mashPump->Pump_Speed_Control(mashPumpA);
     boilPump->Pump_Speed_Control(boilPumpA);
@@ -1766,7 +1800,7 @@ void Brewie_Status() {
             stepChangeState++;
             stepChangeTime = millis();
           }
-        } else if (brewiePause && currStep > -1) {
+        } else if (brewiePause && currStep > -1 && !pendingThermalFaults) {
           currStep = -2;
         } else {
           // If we are way into a step without a new one in the buffer, try getting the step again
@@ -1911,7 +1945,7 @@ void Initialize_2560() {
   digitalWrite(DRAIN_LIGHT, LOW);
   
   Serial.begin(115200);
-  RBLog(RB_IDENTITY, 9, mcuVersion, (RB_BUILD_ID >> 16), RB_BUILD_ID & 0xFFFF);
+  RBLog(RB_IDENTITY, 11, mcuVersion, (RB_BUILD_ID >> 16), RB_BUILD_ID & 0xFFFF);
   DDRE |= 0x02;
   PORTE &= ~0x02;
 
@@ -1964,6 +1998,9 @@ void Close_All_Valves() {
 
 void Brewie_Reset() {
   const bool rbHadFault = spargeFlowFault;
+  const uint8_t rbHadThermalFault = thermalFaultLatch;
+  thermalFaultLatch = 0;
+  pendingThermalFaults = 0;
   spargeFlowFault = false;
   currStep = -1;
   brewieStep[0] = -1;
@@ -1985,7 +2022,7 @@ void Brewie_Reset() {
   boilPump->setPumpSpeed(0);
   digitalWrite(INLET_1, LOW);
   digitalWrite(INLET_2, LOW);
-  RBLog(RB_RESET, rbHadFault);
+  RBLog(RB_RESET, rbHadFault, rbHadThermalFault);
 }
 
 void Power_On() {
