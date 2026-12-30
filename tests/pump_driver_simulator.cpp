@@ -10,6 +10,7 @@ static uint32_t now=0;
 static unsigned speed[2]={}, spiBytes=0;
 static uint16_t spiWord=0;
 uint8_t valveState[10]={};
+uint16_t valveFaultLatch=0;
 uint8_t gpio[128]={};
 std::vector<std::pair<uint8_t,uint8_t>> valveRequests;
 MockSPI SPI;
@@ -24,8 +25,8 @@ uint8_t MockSPI::transfer(uint8_t n){assert(gpio[SPEED_CTRL_CS]==LOW);spiWord=(s
 void MockSPI::endTransaction(){assert(spiBytes==2 && gpio[SPEED_CTRL_CS]==HIGH);speed[(spiWord>>15)&1]=(spiWord>>4)&255;}
 // Static zero-initialization is deliberate; not a heap-initialization test.
 static Pump mash(MASH_PUMP,false),boil(BOIL_PUMP,true);
-static volatile uint8_t mashTicks=0,boilTicks=0;
-void tick(Pump& pump,volatile uint8_t& ticks,uint8_t tach,float current){
+static volatile uint16_t mashTicks=0,boilTicks=0;
+void tick(Pump& pump,volatile uint16_t& ticks,uint16_t tach,float current){
     now+=1000;ticks=tach;pump.Pump_Speed_Control(current);
 }
 int main(){
@@ -42,6 +43,14 @@ int main(){
     for(int i=0;i<10;i++)tick(boil,boilTicks,0,100);
     assert(boil.pumpIsClogged());
     std::cout<<"PASS flow accumulation and tachometer clog indication\n";
+    // Delayed status: 125 pulses/s for four seconds, formerly truncated at 255.
+    boil.setPumpSpeed(100);boil.pumpFlowReset();
+    now+=4000;boilTicks=500;boil.Pump_Speed_Control(100);
+    assert(boil.pumpFlow()==500&&boil.pumpTach()==125&&boilTicks==0);
+    // Same-millisecond call must not discard a pulse or divide by zero.
+    boilTicks=1;boil.Pump_Speed_Control(100);assert(boilTicks==1&&boil.pumpFlow()==500);
+    tick(boil,boilTicks,126,100);assert(boil.pumpFlow()==626);
+    std::cout<<"PASS widened tach sample preserves 500 delayed pulses and zero-elapsed input\n";
     boil.setPumpSpeed(0);boil.setPumpSpeed(100);
     bool dryStop=false,retry=false;
     for(int i=0;i<40;i++){

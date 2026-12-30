@@ -11,6 +11,7 @@ class Brewie {
     void setPowerSensor(float*);
     void Temperature_Average();
     void Temperature_Control();
+    void StopOutputsForValveFault();
     void Control_Calculation();
     void Cooling_Calculation();
     bool MashHeaterOn();
@@ -96,3 +97,4 @@ class Brewie {
     bool _mashError;
     bool _boilError;
 };
+

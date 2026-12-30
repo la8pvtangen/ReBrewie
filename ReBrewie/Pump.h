@@ -23,7 +23,7 @@ class Pump {
     void setFlowScale(float);
     bool isRunning();
 
-    volatile uint8_t* pumpTicks;
+    volatile uint16_t* pumpTicks;
 
   private:
     void _setPumpSpeed();

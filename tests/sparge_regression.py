@@ -8,6 +8,7 @@ prefix = r'''
 #include <cstdint>
 #include <cstdio>
 #include "rb_test_support.h"
+uint16_t valveFaultLatch=0;
 #include <cstdlib>
 #include <cmath>
 using namespace std;

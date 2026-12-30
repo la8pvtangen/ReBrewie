@@ -98,8 +98,15 @@ extern MockSPI SPI;
             subprocess.run([str(exe),"zero-tach",str(state)],check=True)
     if args.real_valve:
         subprocess.run([str(exe),"valve-driver"],check=True)
-        subprocess.run([str(exe),"valve-low-current"],check=True)
+        for mode in (0,1,2):
+            subprocess.run([str(exe),"valve-low-current",str(mode)],check=True)
+        for side in (0,1):
+            subprocess.run([str(exe),"valve-sparge",str(side)],check=True)
+            subprocess.run([str(exe),"valve-pumpout",str(side)],check=True)
+        for mode in ("valve-ambiguous","valve-manual","valve-fill"):
+            subprocess.run([str(exe),mode],check=True)
         subprocess.run([str(exe),"valve-timer"],check=True)
+        subprocess.run([str(exe),"valve-ack"],check=True)
     for history in args.history:
         rows=re.findall(r'\| serial \| debug \| write data: "(P103 [^"\r\n]+)"',history.read_text(errors="replace"))
         assert rows,history

@@ -1,9 +1,18 @@
 #include "Pump.h"
 #include "Valves.h"
+#ifdef __AVR__
+#include <util/atomic.h>
+#endif
 
 // Pump L/min = 0.04 * _pumpSpeed + 0.8
 
-Pump::Pump(uint8_t pin, bool channel) {
+Pump::Pump(uint8_t pin, bool channel) :
+  pumpTicks(nullptr), _pumpPin(pin), _pumpChannel(channel), _pumpTach(0),
+  _pumpSpeed(0), _pumpSpeedRestart(0), _pumpDiag(0), _pumpCurrent(0),
+  _pumpFlow(0), _dryRun(0), _cloggedCount(0), _pumpDry(false),
+  _pumpIsClogged(false), _pumpCount(0), _pumpEnable(false), _running(false),
+  _pumpOut(false), _pumpState(0), _expectedRPM(0), _expectedCurrent(0),
+  _flowRate(0), _flowTotal(0), _pumpTime(millis()) {
   _pumpPin = pin;
   pinMode(_pumpPin, OUTPUT);
   digitalWrite(_pumpPin, LOW);
@@ -14,14 +23,31 @@ Pump::Pump(uint8_t pin, bool channel) {
 }
 
 void Pump::Pump_Speed_Control(float current) {
+  if (valveFaultLatch && (_pumpEnable || _pumpSpeed)) {
+    setPumpSpeed(0);
+  }
   _pumpCurrent = current;
 
-  // Calculate pump RPM and flow
+  // Snapshot and clear together while preserving the previous interrupt
+  // state. This prevents a pulse lost between separate read and clear.
+  // Widen the ISR sample (not the existing cumulative flow protocol).
   uint32_t tempTime = millis();
-  _pumpTach = (float)(*pumpTicks)/((float)(tempTime-_pumpTime))*1000.0;
-  _pumpTime = tempTime;
-  _pumpFlow += (uint16_t)(*pumpTicks);
+  const uint32_t elapsed = tempTime - _pumpTime;
+  if (!elapsed || !pumpTicks) return;
+  uint16_t ticks = 0;
+#ifdef __AVR__
+  ATOMIC_BLOCK(ATOMIC_RESTORESTATE) {
+    ticks = *pumpTicks;
+    *pumpTicks = 0;
+  }
+#else
+  // Host-only single-threaded simulator.
+  ticks = *pumpTicks;
   *pumpTicks = 0;
+#endif
+  _pumpTach = (float)ticks/(float)elapsed*1000.0;
+  _pumpTime = tempTime;
+  _pumpFlow += ticks;
   // Expected current for speed:
   _expectedCurrent = 0.007155*_pumpSpeed*_pumpSpeed - 0.346564*_pumpSpeed + 28.425309;
   // Expected RPM for speed:
@@ -81,9 +107,13 @@ void Pump::Pump_Speed_Control(float current) {
           // altering the shared return/inlet routing for the pump-out retry.
           _stopPump();
           setValve(VALVE_BOIL_RET, VALVE_PINCH_ANGLE);
+          if (valveFaultLatch) return;
           setValve(VALVE_MASH_RET, VALVE_PINCH_ANGLE);
+          if (valveFaultLatch) return;
           setValve(VALVE_BOIL_IN, VALVE_CLOSE);
+          if (valveFaultLatch) return;
           setValve(VALVE_MASH_IN, VALVE_CLOSE);
+          if (valveFaultLatch) return;
           _pumpState++;
         } else {
           _pumpDry = true;
@@ -127,6 +157,7 @@ void Pump::Pump_Speed_Control(float current) {
             _pumpDry = true;
             _pumpOut = false;
             setValve(VALVE_MASH_RET, VALVE_CLOSE);
+            if (valveFaultLatch) return;
             setValve(VALVE_BOIL_RET, VALVE_CLOSE);
           }
         }
@@ -171,6 +202,7 @@ void Pump::Pump_Speed_Control(float current) {
 }
 
 void Pump::setPumpSpeed(uint8_t pumpSpeed) {
+  if (valveFaultLatch) pumpSpeed = 0;
   // A new external command always starts in ordinary mode. Only a pump-out
   // recipe explicitly arms the special routing after its final speed command.
   _pumpOut = false;
@@ -203,6 +235,7 @@ void Pump::setPumpSpeed(uint8_t pumpSpeed) {
 }
 
 void Pump::_setPumpSpeed() {
+  if (valveFaultLatch) { setPumpSpeed(0); return; }
   _pumpSpeed = _pumpSpeedRestart;
   _pumpCount = 0;
   writeDAC();
@@ -237,7 +270,7 @@ void Pump::_stopPump() {
 }
 
 void Pump::writeDAC() {
-  uint16_t dataPack = _pumpSpeed << 4;
+  uint16_t dataPack = (valveFaultLatch ? 0 : _pumpSpeed) << 4;
   if (_pumpChannel) {
     dataPack |= 0x8000;
   } else {
@@ -257,7 +290,7 @@ void Pump::writeDAC() {
 }
 
 void Pump::setPumpOut() {
-  _pumpOut = true;
+  _pumpOut = !valveFaultLatch;
 }
 
 bool Pump::isRunning() {

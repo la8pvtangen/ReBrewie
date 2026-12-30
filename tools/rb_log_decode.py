@@ -7,7 +7,7 @@ from pathlib import Path
 
 FIELDS = {
   1: ("IDENTITY", ("revision","mcu_protocol","build_hi","build_lo")),
-  2: ("RESET", ("prior_sparge_latch","prior_thermal_mask")),
+  2: ("RESET", ("prior_sparge_latch","prior_thermal_mask","valve_latch")),
   3: ("START", ("accepted","sparge_latch")),
   4: ("RESUME", ("accepted","sparge_latch")),
   5: ("NEXT", ("accepted",)),
@@ -29,7 +29,9 @@ FIELDS = {
   21: ("THERMAL_BLOCK", ("fault_mask","command")),
   22: ("PUMP_MODE", ("pump_out_mode","mash_command","boil_command")),
   23: ("PUMP_DRY", ("side","running","driver_diag")),
-  24: ("VALVE_FAULT", ("valve_index","error_count","current_adc","cached_angle")),
+  24: ("VALVE_FAULT", ("valve_index","error_count","current_adc","angle_evidence")),
+  25: ("VALVE_TRIP", ("latch_mask","valve_index")),
+  26: ("VALVE_BLOCK", ("latch_mask","command")),
 }
 FRAME = re.compile(r"!RB1,([0-9A-F]{8}),([0-9A-F]{8}),([0-9A-F]{2}),([0-9A-F]{4}),([0-9A-F]{4}),([0-9A-F]{4}),([0-9A-F]{4}),([0-9A-F]{4})(?=$|[\s\"\\])")
 def signed16(x):

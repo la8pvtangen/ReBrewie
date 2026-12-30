@@ -1,5 +1,6 @@
 #include "Brewie.h"
 #include "B20Plus.h"
+#include "Valves.h"
 
 int32_t heaterMinimumCycleTime = 2000;
 
@@ -14,7 +15,23 @@ Brewie::Brewie() {
   _heaterTime = 0;
 }
 
+// Direct driver off, not just a setpoint change. Preserve qualified thermal
+// fault flags for the independent E006/E007/E008 reporting path.
+void Brewie::StopOutputsForValveFault() {
+  _mashSetTemp = _boilSetTemp = 0.0;
+  _mashHeatSet = _boilHeatSet = _boilCooling = false;
+  _mashHeaterEnable = _boilHeaterEnable = _boilCoolingEnable = false;
+  _mashHeaterControl = _boilHeaterControl = _boilCoolingControl = 0;
+  MashHeater->turnOff();
+  BoilHeater->turnOff();
+  digitalWrite(INLET_2, LOW);
+}
+
 void Brewie::setTemperatures(float mashSetTemp, float boilSetTemp) {
+  if (valveFaultLatch) {
+    StopOutputsForValveFault();
+    return;
+  }
   _boilTempReached = false;
   _mashTempReached = false;
   _mashError = false;
@@ -133,6 +150,10 @@ void Brewie::Start() {
 }
 
 void Brewie::Temperature_Control() {
+  if (valveFaultLatch) {
+    StopOutputsForValveFault();
+    return;
+  }
   // Process temperature control on a minute-by-minute basis
   if ((millis() - _heaterTime) > _heaterControlTime && (!_mashHeaterEnable && !_boilHeaterEnable) || _heaterTime == 0) {
     _heaterTime = millis();
@@ -620,4 +641,5 @@ void Brewie::PrintDiagnostics() {
     Serial.println("Idle");
   }
 }
+
 

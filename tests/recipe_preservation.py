@@ -8,6 +8,7 @@ prefix=r'''
 #include <cassert>
 #include <cstdio>
 #include "rb_test_support.h"
+uint16_t valveFaultLatch=0;
 int16_t brewieStep[32];
 bool spargeOverride=false,brewieWaterFill=false,stepActive=false;
 int currStep=0,spargePumpSpeed=0;

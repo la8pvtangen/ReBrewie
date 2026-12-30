@@ -25,6 +25,8 @@ extern volatile uint8_t* Valve_Port[10];
 extern uint8_t Valve_Bitmask[10];
 extern uint8_t valveState[10];
 extern uint8_t valveError[10];
+extern uint16_t valveFaultLatch; // main-loop latch; bits 0..9 valve, bit 15 invalid index
+void Valve_Fault_Trip(uint8_t valve, uint16_t current, uint8_t target);
 extern uint16_t valveLastCurrent[10]; // averaged ADC sample, not angle feedback
 
 extern uint8_t valvePWM;

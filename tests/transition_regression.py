@@ -6,6 +6,7 @@ prefix=r'''
 #include <cstdint>
 #include <cstdio>
 #include "rb_test_support.h"
+uint16_t valveFaultLatch=0;
 #include <cassert>
 bool brewieStepRequestFlag=false,lastStep=false,requestNextStep=false,stepActive=true,brewieWaterFill=false,spargeOverride=true;
 uint8_t thermalFaultLatch=0;

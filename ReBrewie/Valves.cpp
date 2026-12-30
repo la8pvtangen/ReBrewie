@@ -10,11 +10,22 @@ uint8_t Valve_Bitmask[10]         = { 0x04,   0x08,   0x20,   0x40,   0x20,   0x
 uint8_t valveState[10]            = {    1,      1,      1,      1,      1,      1,      1,      1,      1,      1 };
 uint8_t valveError[10]            = {    0,      0,      0,      0,      0,      0,      0,      0,      0,      0 };
 uint16_t valveLastCurrent[10] = {0};
+uint16_t valveFaultLatch = 0;
 uint8_t valvePWM = 0;
 uint8_t valveCount = 0;
 
+// Main-loop only. The existing qualified low-current threshold is unchanged.
+static void latchValveFault(uint8_t valve, uint16_t current, uint8_t target) {
+  const uint16_t bit = valve < 10 ? (uint16_t)(1U << valve) : 0x8000U;
+  if (!(valveFaultLatch & bit)) {
+    valveFaultLatch |= bit;
+    Valve_Fault_Trip(valve, current, target);
+  }
+}
+
 bool setValve(uint8_t valve, uint8_t angle) {
   if (valve >= 10) {
+    latchValveFault(valve, UINT16_MAX, angle);
     Serial.println("!Bad Valve Index");
     return false;
   }
@@ -31,6 +42,7 @@ bool setValve(uint8_t valve, uint8_t angle) {
   } else if (angle == 255) {
     setAngle = VALVE_OPEN_ANGLE;
   } else {
+    latchValveFault(valve, UINT16_MAX, angle);
     Serial.println("!Bad Valve Setpoint");
     return false;
   }
@@ -64,7 +76,13 @@ bool setValve(uint8_t valve, uint8_t angle) {
     //Serial.println(valveI);
     if (valveI < 30) {
       // Valve likely unplugged/broken
-      valveError[valve]++;
+      if (valveError[valve] < 255) valveError[valve]++;
+      // Cache is not feedback. Mark the failed position unknown so an
+      // explicit shutdown may request closure instead of skipping it.
+      valveState[valve] = 255;
+      digitalWrite(PWR_EN_SERVO, LOW);
+      latchValveFault(valve, valveI, (uint8_t)setAngle);
+      return false;
     } else if (valveI < 90) {
       // Valve likely did not move, but is plugged in
     } else {
