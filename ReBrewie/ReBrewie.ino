@@ -16,6 +16,7 @@
 //#include "B20.h"
 
 // Global Configurations
+#include "RBSerialSafety.h"
 uint8_t spargePumpSpeed = 100;      // Reduce sparging pumping speed
 
 const uint8_t mcuVersion = 7;
@@ -243,6 +244,7 @@ bool Brewie_Read() {
     brewieCommand[0][0] = field;
     brewieCommand[field][1] = length+2-start;
     brewieData[length+2] = 0;
+    if (!RBValidateCommand(&brewieData[2])) continue;
     Brewie_ACK_Write();
     if (!Brewie_IsStepRetry(length+3)) {
       newCommand = true;
@@ -250,7 +252,8 @@ bool Brewie_Read() {
     }
     return false;
   }
-  return receiving;
+  // Incomplete frames must not suspend fill/sparge/process scheduling.
+  return false;
 }
 
 void Brewie_ACK_Write() {
@@ -263,88 +266,68 @@ void Brewie_ACK_Write() {
 }
 
 void Brewie_Status_Write() {
-  // Build up status string
-  uint8_t brewieLength = 0;
   char statusMessage[255];
-  
-  if (currStep == -1) {
-    brewieLength  = sprintf(statusMessage, "%d\t%u\t\t\t", currStep, totalTime);
-  } else {
-    brewieLength  = sprintf(statusMessage, "%d\t%u\t%u\t%u\t", currStep, totalTime, stepTime, leftTime);
-  }
+  RBStatusBuilder out(statusMessage, sizeof(statusMessage));
+  if (currStep == -1) out.append("%d\t%u\t\t\t", (int)currStep, (unsigned)totalTime);
+  else out.append("%d\t%u\t%u\t%u\t", (int)currStep, (unsigned)totalTime,
+                  (unsigned)stepTime, (unsigned)(uint16_t)leftTime);
   uint8_t reportedThermalFaults = 0;
   uint16_t reportedValveFaults = 0;
-  if (requestNextStep && !thermalFaultLatch && !valveFaultLatch) {
-    requestNextStep = false;
-    brewieLength += sprintf(&statusMessage[brewieLength], "P103,");
-  } else {
-    uint8_t slots = notificationCount;
-    for(uint8_t x = 0; x < notificationCount; x++) {
-      brewieLength += sprintf(&statusMessage[brewieLength], "%s,", brewieMessage[x]);
-    }
-    // Preserve the existing four-code limit. A full normal queue defers,
-    // rather than discards, latched fault reporting.
+  const bool reportStepRequest = requestNextStep && !thermalFaultLatch && !valveFaultLatch;
+  if (reportStepRequest) out.append("P103,");
+  else {
+    uint8_t slots = notificationCount < 4 ? notificationCount : 4;
+    for (uint8_t x = 0; x < slots; ++x) out.append("%.4s,", brewieMessage[x]);
     for (uint8_t i = 0; i < 3 && slots < 4; ++i) {
-      const uint8_t bit = 1 << i;
+      const uint8_t bit = 1U << i;
       if (pendingThermalFaults & bit) {
-        brewieLength += sprintf(&statusMessage[brewieLength], "E00%d,", 6 + i);
-        reportedThermalFaults |= bit;
-        ++slots;
+        out.append("E00%u,", (unsigned)(6 + i));reportedThermalFaults |= bit;++slots;
       }
     }
     for (uint8_t i = 0; i < 10 && slots < 4; ++i) {
       const uint16_t bit = 1U << i;
       if (pendingValveFaults & bit) {
-        brewieLength += sprintf(&statusMessage[brewieLength], "E20%d,", i);
-        reportedValveFaults |= bit;
-        ++slots;
+        out.append("E20%u,", (unsigned)i);reportedValveFaults |= bit;++slots;
       }
     }
   }
-  brewieLength += sprintf(&statusMessage[brewieLength], "V%d\t", mcuVersion);
-  brewieLength += sprintf(&statusMessage[brewieLength], "%u\t", (uint16_t)massSensor);
-  brewieLength += floatToStringAppend(&waterVolume, &statusMessage[brewieLength]);
-  float floatTemp = mashTemp - mashDelta;
-  brewieLength += floatToStringAppend(&floatTemp, &statusMessage[brewieLength]);
-  floatTemp = boilTemp - boilDelta;
-  brewieLength += floatToStringAppend(&floatTemp, &statusMessage[brewieLength]);
-  floatTemp = mashTemp*10.0;
-  brewieLength += floatToStringAppend(&floatTemp, &statusMessage[brewieLength]);
-  floatTemp = boilTemp*10.0;
-  brewieLength += floatToStringAppend(&floatTemp, &statusMessage[brewieLength]);
-  floatTemp = mashPump->pumpTach();
-  brewieLength += floatToStringAppend(&floatTemp, &statusMessage[brewieLength]);
-  floatTemp = boilPump->pumpTach();
-  brewieLength += floatToStringAppend(&floatTemp, &statusMessage[brewieLength]);
-  brewieLength += sprintf(&statusMessage[brewieLength], "%u\t", mashPump->pumpDiag());
-  floatTemp = mashPumpA;
-  brewieLength += floatToStringAppend(&floatTemp, &statusMessage[brewieLength]);
-  brewieLength += sprintf(&statusMessage[brewieLength], "%u\t", boilPump->pumpDiag());
-  floatTemp = boilPumpA;
-  brewieLength += floatToStringAppend(&floatTemp, &statusMessage[brewieLength]);
-  brewieLength += sprintf(&statusMessage[brewieLength], "%u\t\%u\t%u\t", (uint8_t)brewie->MashHeaterOn(), (uint8_t)brewie->BoilHeaterOn(), (uint16_t)boardTemp);
-  if (newCommand) {
-    brewieLength += sprintf(&statusMessage[brewieLength], "%s", echoMessage);
+  out.append("V%u\t%u\t", (unsigned)mcuVersion, (unsigned)massSensor);
+  // Convert in an independent bounded field, never in the remaining packet.
+  char field[8];
+  float values[] = {waterVolume, mashTemp-mashDelta, boilTemp-boilDelta,
+                    mashTemp*10.0f, boilTemp*10.0f, mashPump->pumpTach(), boilPump->pumpTach()};
+  for (uint8_t i = 0; i < 7; ++i) {
+    floatToStringAppend(&values[i], field);out.append("%s", field);
   }
-  brewieLength += sprintf(&statusMessage[brewieLength], "\t");
-  floatTemp = acMeasure;
-  brewieLength += floatToStringAppend(&floatTemp, &statusMessage[brewieLength]);
-  floatTemp = mashPump->flowTotal();
-  brewieLength += floatToStringAppend(&floatTemp, &statusMessage[brewieLength]);
-  floatTemp = brewie->GetBoilingPoint();
-  brewieLength += floatToStringAppend(&floatTemp, &statusMessage[brewieLength]);
-  floatTemp = massTempInC;
-  brewieLength += floatToStringAppend(&floatTemp, &statusMessage[brewieLength]);
-  floatTemp = boilPump->flowTotal();
-  brewieLength += floatToStringAppend(&floatTemp, &statusMessage[brewieLength]);
-  brewieLength += sprintf(&statusMessage[brewieLength], "%u", (uint16_t)(acCurrent*10.0));
-
-  brewieLength += sprintf(&statusMessage[brewieLength], "\r\n");
-  
+  out.append("%u\t", (unsigned)mashPump->pumpDiag());
+  float value = mashPumpA;floatToStringAppend(&value, field);out.append("%s", field);
+  out.append("%u\t", (unsigned)boilPump->pumpDiag());
+  value = boilPumpA;floatToStringAppend(&value, field);out.append("%s", field);
+  out.append("%u\t%u\t%u\t", (unsigned)brewie->MashHeaterOn(),
+             (unsigned)brewie->BoilHeaterOn(), RBWireU16(boardTemp));
+  const size_t echoAt = out.used;
+  out.append("\t");
+  float tail[] = {acMeasure, mashPump->flowTotal(), brewie->GetBoilingPoint(), massTempInC, boilPump->flowTotal()};
+  for (uint8_t i = 0; i < 5; ++i) {
+    floatToStringAppend(&tail[i], field);out.append("%s", field);
+  }
+  out.append("%u\r\n", RBWireU16(acCurrent*10.0f));
+  // Keep the entire mandatory record. Optional echo is all-or-nothing.
+  if (newCommand) {
+    size_t n = 0;while (n < sizeof(echoMessage) && echoMessage[n]) ++n;
+    if (n < sizeof(echoMessage)) out.insert(echoAt, echoMessage, n);
+  }
+  if (!out.valid) return; // retain all pending state, never send a partial format
+  const size_t brewieLength = out.used;
   const size_t rbStatusWritten = Serial.print(statusMessage);
   if (rbStatusWritten == brewieLength) {
     pendingThermalFaults &= ~reportedThermalFaults;
     pendingValveFaults &= ~reportedValveFaults;
+    // A P103 request substitutes for the notification field. Do not lose an
+    // ordinary queued fault just because that field was used for the request.
+    if (!reportStepRequest) ClearNotifications();
+    if (reportStepRequest) requestNextStep = false;
+    echoCount = 0;echoMessage[0] = 0;newCommand = false;
   }
 #if RB_DIAGNOSTICS
   rbDiagnostics.noteStatus(statusMessage, brewieLength, rbStatusWritten, millis());
@@ -352,6 +335,7 @@ void Brewie_Status_Write() {
 }
 
 void Brewie_Command_Decode() {
+  if (!RBValidateCommand(&brewieData[2])) return;
   static uint8_t hopTanksOpen = 0;
   const size_t echoPayloadLength = strlen(&brewieData[2]);
   const size_t echoRequired = (size_t)echoCount + (echoCount ? 1U : 0U) + echoPayloadLength;
@@ -470,7 +454,7 @@ void Brewie_Command_Decode() {
         digitalWrite(POWER_FAN, HIGH);
         brewie->Start();
         EnableNotifications(true);
-        RBLog(RB_IDENTITY, 15, mcuVersion, (RB_BUILD_ID >> 16), RB_BUILD_ID & 0xFFFF);
+        RBLog(RB_IDENTITY, 16, mcuVersion, (RB_BUILD_ID >> 16), RB_BUILD_ID & 0xFFFF);
         RBLog(RB_START, 1, 0);
         }
       } else if (commandNum == 1) {     // Pause
@@ -590,48 +574,27 @@ void Brewie_Command_Decode() {
 }
 
 uint8_t floatToStringAppend(float* data, char* str) {
-  dtostrf(*data, 6, 6, str);
-  char start = 6;
-  start += sprintf(&str[start], "\t");
-  return start;
+  // IEEE binary32 fixed-point output needs at most 47 bytes including sign,
+  // decimal point, six fractional digits and NUL. AVR double is binary32.
+  char converted[56] = {0};
+  dtostrf(*data, 6, 6, converted);
+  memcpy(str, converted, 6);str[6] = '\t';str[7] = 0;
+  return 7; // retain the legacy first-six-character field, plus TAB
 }
 
 void Brewie_Step() {
-  // Reject oversized recipes before touching the pending step buffer.
-  if ((uint8_t)brewieCommand[0][0] > sizeof(brewieStepBuffer)/sizeof(brewieStepBuffer[0])) {
-    return;
-  }
+  if ((uint8_t)brewieCommand[0][0] > sizeof(brewieStepBuffer)/sizeof(brewieStepBuffer[0])) return;
+  RBCommandFields fields;
+  int16_t parsed[22];bool negativeField;
+  if (!fields.parse(&brewieData[2]) || !RBParseRecipe(&brewieData[2], fields, parsed, negativeField)) return;
   if (brewieStepBuffer[0] == -1) {
-    for (uint8_t go = 0; go < 22; go++) {
-      brewieStepBuffer[go] = 0;
-    }
-    bool negativeField = false;
-    for (uint8_t commands = 1; commands <= brewieCommand[0][0]; commands++) {
-      for (uint8_t len = 0; len < brewieCommand[commands][1]; len++) {
-        uint8_t b = brewieData[brewieCommand[commands][0]+len];
-        // Numeric P103 fields should never carry '-'. If the host planner
-        // emitted a negative (seen with unsorted hop schedules), skip the
-        // sign byte so the magnitude parses correctly, and flag P303.
-        if (b == '-') {
-          negativeField = true;
-          continue;
-        }
-        brewieStepBuffer[commands-1] += b - 0x30;
-        if (brewieCommand[commands][1] - len > 1) {
-          brewieStepBuffer[commands-1] *= 10;
-        }
-      }
-    }
+    // No pending state is changed until every parameter has been validated.
+    memcpy(brewieStepBuffer, parsed, sizeof(parsed));
     newStep = true;
-    // Signal that a new step was received from the previous step request
     brewieStepRequestFlag = false;
-    if (negativeField) {
-      AddNotification("P303");
-    }
+    if (negativeField) AddNotification("P303");
   } else {
-    if (AddNotification("E300")) {
-      Brewie_Pause();
-    }
+    if (AddNotification("E300")) Brewie_Pause();
   }
 }
 
@@ -1959,9 +1922,7 @@ void Brewie_Status() {
     Brewie_Status_Write();
    
     // Reset status strings and counts
-    ClearNotifications();
-    echoCount = 0;
-    newCommand = false;
+    // Delivery state is retired only by a complete Brewie_Status_Write().
   }
 }
 
@@ -2056,7 +2017,7 @@ void Initialize_2560() {
   digitalWrite(DRAIN_LIGHT, LOW);
   
   Serial.begin(115200);
-  RBLog(RB_IDENTITY, 15, mcuVersion, (RB_BUILD_ID >> 16), RB_BUILD_ID & 0xFFFF);
+  RBLog(RB_IDENTITY, 16, mcuVersion, (RB_BUILD_ID >> 16), RB_BUILD_ID & 0xFFFF);
   DDRE |= 0x02;
   PORTE &= ~0x02;
 

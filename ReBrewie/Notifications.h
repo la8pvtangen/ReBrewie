@@ -10,7 +10,7 @@ extern bool errorNotification;
 //uint8_t ErrorList[10][2];
 //uint8_t errorCount;  
 
-bool AddNotification(char message[5]);        // Add notification to status messages
+bool AddNotification(const char* message);   // Validated four-character wire code
 void ClearNotifications();                    // Clear variables between each status update
 void EnableNotifications(bool);               // Enable or disable notifications 
 

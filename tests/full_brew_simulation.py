@@ -12,6 +12,7 @@ from rb_log_decode import decode
 parser=argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--history",type=Path,action="append",default=[])
 parser.add_argument("--sanitize",action="store_true")
+parser.add_argument("--serial-qualification",action="store_true",help="run dedicated RB-FW-016 cases in fresh MCU processes")
 parser.add_argument("--real-pump",action="store_true",help="link production Pump.cpp to the same scheduler harness")
 
 parser.add_argument("--real-valve",action="store_true",help="also compile production Valves.cpp and model blocking servo time")
@@ -67,6 +68,24 @@ extern MockSPI SPI;
                     *(["-DRB_REAL_PUMP","ReBrewie/Pump.cpp"] if args.real_pump else []),
                     *(["-DRB_REAL_VALVE"] if args.real_valve else []),
                     "-o",str(exe)],check=True)
+    if args.serial_qualification:
+        import json
+        cases = ['syntax','recipe','negative','partial','framing','budget','status',
+                 'legacy-status','short-write','notification','float','wrap-retry','check-byte',
+                 'finite-valve','finite-valve-overflow','fuzz']
+        output=Path(os.environ.get('RB_SERIAL_RESULTS','.dev/serial-qualification'))
+        output.mkdir(parents=True,exist_ok=True)
+        results=[]
+        blockers = {'check-byte','finite-valve-overflow'}
+        for name in cases:
+            result=subprocess.run([str(exe),'serial',name],text=True,stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
+            (output/(name+'.log')).write_text(result.stdout)
+            status='FAIL' if result.returncode else ('BLOCKER' if name in blockers else 'PASS')
+            results.append({'case':name,'status':status,'exit_code':result.returncode})
+            print(status+' serial '+name,flush=True)
+            if result.returncode:print(result.stdout[-3000:],flush=True)
+        (output/'results.json').write_text(json.dumps(results,indent=2)+'\n')
+        sys.exit(1 if any(x['exit_code'] for x in results) else 0)
     trace=p/"full.trace"
     subprocess.run([str(exe),"full"],check=True,env={**os.environ,"RB_SIM_TRACE":str(trace)})
     timeline,counters,warnings=decode(trace.read_text(errors="replace").splitlines())

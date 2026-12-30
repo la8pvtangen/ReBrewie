@@ -76,8 +76,10 @@ static unsigned queueCopies=1, copiesInjected=0;
 struct SerialPort {
     std::deque<uint8_t> rx;
     std::string tx;
+    size_t rxCapacity=size_t(-1), dropped=0, reads=0, writeLimit=size_t(-1);
+    void inject(uint8_t b){if(rx.size()<rxCapacity)rx.push_back(b);else ++dropped;}
     int available(){return int(rx.size());}
-    int read(){if(rx.empty())return -1; auto b=rx.front();rx.pop_front();return b;}
+    int read(){if(rx.empty())return -1; ++reads;auto b=rx.front();rx.pop_front();return b;}
     int peek(){return rx.empty()?-1:rx.front();}
     int availableForWrite(){return 63;}
     size_t write(uint8_t b){tx+=char(b);
@@ -89,7 +91,7 @@ struct SerialPort {
     size_t write(const uint8_t* b,size_t n){tx.append(reinterpret_cast<const char*>(b),n);return n;}
     size_t print(const char* s){
         if((*s=='-'||(*s>='0'&&*s<='9')) && std::strchr(s,'\t'))statusTimes.push_back(millis());
-        tx+=s;return std::strlen(s);
+        const size_t n=std::min(std::strlen(s),writeLimit);tx.append(s,n);return n;
     }
     size_t print(char* s){return print(static_cast<const char*>(s));}
     template<class T> size_t print(T v){std::ostringstream s;s<<v;tx+=s.str();return s.str().size();}
@@ -278,7 +280,7 @@ static void advanceClock(uint32_t dt){
     if(queueAt && copiesInjected<queueCopies && millis()-queueAt<0x80000000UL &&
        millis()-queueAt>=copiesInjected*1500UL){
         if(!queuedAt)queuedAt=millis();
-        for(unsigned char c:queuedDuringValve)Serial.rx.push_back(c);
+        for(unsigned char c:queuedDuringValve)Serial.inject(c);
         ++copiesInjected;
     }
 #endif
@@ -317,7 +319,7 @@ static void commandWithId(const std::string& payload, uint8_t id){
     std::string frame="$";frame+=char(id);frame+=char(payload.size());frame+=payload;frame+="X*";
     const std::string expected=std::string("$\x01",2)+frame[1]+"*\r\n";
     const auto offset=Serial.tx.size();
-    for(unsigned char c:frame)Serial.rx.push_back(c);
+    for(unsigned char c:frame)Serial.inject(c);
     // One byte per iteration through the real UART reader.
     advance(uint32_t((frame.size()+3)*5));
 #ifdef RB_REAL_VALVE
@@ -910,6 +912,9 @@ static void fillInterrupt(){
     check(indexEvent(RB_TRANSFER_STOP,1,from)<indexEvent(RB_STEP_ACCEPT,1,from),"fill cancelled before boil acceptance");
     stop();std::cout<<"PASS manual transition during active water filling\n";
 }
+#ifdef RB_REAL_VALVE
+#include "serial_communication_cases.h"
+#endif
 int main(int argc,char** argv){
     check(argc>=2,"scenario argument");std::string mode=argv[1];
     if(mode=="full")fullCycle();
@@ -922,6 +927,7 @@ int main(int argc,char** argv){
     else if(mode=="zero-tach"){check(argc==3,"zero tach args");zeroTachSparge(std::atoi(argv[2]));}
 #endif
 #ifdef RB_REAL_VALVE
+    else if(mode=="serial"){check(argc==3,"serial case name");serialCase(argv[2]);}
     else if(mode=="valve-driver")valveDriverCase();
     else if(mode=="valve-low-current"){check(argc==3,"valve mode");valveLowCurrent(std::atoi(argv[2]));}
     else if(mode=="valve-ambiguous")valveAmbiguousCurrent();
