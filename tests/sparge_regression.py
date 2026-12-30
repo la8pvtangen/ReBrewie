@@ -12,7 +12,7 @@ prefix = r'''
 using namespace std;
 uint32_t clock_ms=0;
 uint32_t millis(){return clock_ms;}
-bool spargeOverride=true, brewiePause=false;
+bool spargeOverride=true, brewiePause=false, spargeFlowFault=false;
 uint16_t massSensor=1000;
 float toLiter=100;
 uint8_t spargePumpSpeed=100;
@@ -48,11 +48,11 @@ int main(int argc,char** argv){
      Run_Sparge(); Run_Sparge(); clock_ms+=4001; Run_Sparge();
      clock_ms+=15001; Run_Sparge(); Run_Sparge();
      printf("calibration scenario=%d mash=%d boil=%d pause=%d\\n",scenario,m.calibrations,b.calibrations,brewiePause);
-     return (!brewiePause && m.calibrations==(scenario==3) && b.calibrations==(scenario==3))?0:4;
+     return (!brewiePause && !spargeFlowFault && m.calibrations==(scenario==3) && b.calibrations==(scenario==3))?0:4;
    }
  }
  printf("timeout scenario=%d mash=%d boil=%d pause=%d\\n",scenario,m.speed,b.speed,brewiePause);
- return (m.speed==0 && b.speed==0 && brewiePause)?0:1;
+ return (m.speed==0 && b.speed==0 && brewiePause && spargeFlowFault)?0:1;
 }
 '''
 with tempfile.TemporaryDirectory() as d:
