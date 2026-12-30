@@ -1,0 +1,86 @@
+{
+  "qualification": "RB-FW-017",
+  "date": "2026-12-31",
+  "branch": "rabalder/dev",
+  "architecture": "ARC-FW-017",
+  "implementation_commit": "c65f9edccc1199af8950acd054d0660f352289e8",
+  "baseline": {
+    "rb_fw016_source": "d9e4d00a6afacf626f25dfcc8a9b1d39eca39d2c",
+    "previous_ci_commit": "427776c7959ac325003bbc575bce58e2da595b39",
+    "previous_ci_difference": "documentation only; no firmware or test source changes"
+  },
+  "disposition": "CONDITIONAL_GO_DEVELOPMENT_NO_GO_INSTALLATION",
+  "physical_installation_authorized": false,
+  "measurements": {
+    "rb_fw016_ack_latency_ms": 3195,
+    "rb_fw017_ack_latency_ms": 6,
+    "rb_fw016_uart_dropped_bytes": 111,
+    "rb_fw017_uart_dropped_bytes": 0,
+    "rb_fw016_telemetry_gap_ms": 4200,
+    "rb_fw017_telemetry_gap_ms": 1011,
+    "historical_recipe_steps": "51/51",
+    "duplicate_p103_stress": "PASS",
+    "duplicate_p103_count": 100,
+    "physical_valve_timing_ms": 800,
+    "unresolved_check_byte_gate": true
+  },
+  "gates": {
+    "native_regressions": "PASS",
+    "asan_ubsan_full_brew": "PASS",
+    "asan_ubsan_real_pump": "PASS",
+    "asan_ubsan_real_valve": "PASS",
+    "serial_finite_ring": "PASS",
+    "serial_check_byte": "BLOCKED_UNVERIFIED",
+    "historical_replay": "PASS",
+    "two_clean_local_builds": "PASS",
+    "local_vs_linux_hex_parity": "PASS",
+    "physical_verification": "NOT_PERFORMED",
+    "actual_frontend_execution": "NOT_PERFORMED"
+  },
+  "build": {
+    "arduino_cli": "1.2.2",
+    "avr_core": "1.8.6",
+    "avr_gcc": "7.3.0-atmel3.6.1-arduino7",
+    "onewire": "2.3.8",
+    "dallas_temperature": "3.9.0",
+    "fqbn": "arduino:avr:mega:cpu=atmega2560",
+    "header": "B20Plus.h",
+    "flash_bytes": 46236,
+    "flash_capacity_bytes": 253952,
+    "flash_percent": 18.21,
+    "global_sram_bytes": 2434,
+    "sram_capacity_bytes": 8192,
+    "sram_percent": 29.71,
+    "remaining_static_accounting_bytes": 5758,
+    "hex_sha256": "448addd103e5b6b08aea7eda9f836c22b5d311b114dae3bac35c09411b647398",
+    "independent_builds_match": true,
+    "local_vs_linux_match": true,
+    "stack_high_water_measured": false
+  },
+  "github_actions": [
+    {
+      "workflow": "Rabalder offline regression",
+      "run_id": 52865700817,
+      "url": "https://github.com/la8pvtangen/ReBrewie/actions/runs/52865700817",
+      "status": "success",
+      "head_sha": "c65f9edccc1199af8950acd054d0660f352289e8"
+    },
+    {
+      "workflow": "Rabalder B20+ DEV qualification",
+      "run_id": 52865700698,
+      "url": "https://github.com/la8pvtangen/ReBrewie/actions/runs/52865700698",
+      "status": "success",
+      "head_sha": "c65f9edccc1199af8950acd054d0660f352289e8"
+    }
+  ],
+  "remaining_risks": [
+    "unverified 4.1.0 check-byte algorithm",
+    "host UART and timing models are not physical measurements",
+    "runtime stack high-water not instrumented",
+    "servo and fluid routing remain physically unverified",
+    "no actual Qt frontend execution",
+    "no firmware package or verified rollback firmware"
+  ],
+  "firmware_package_created": false,
+  "physical_firmware_flashing_performed": false
+}
