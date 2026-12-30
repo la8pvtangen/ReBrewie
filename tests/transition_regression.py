@@ -7,6 +7,7 @@ prefix=r'''
 #include <cstdio>
 #include <cassert>
 bool brewieStepRequestFlag=false,lastStep=false,requestNextStep=false,stepActive=true,brewieWaterFill=false,spargeOverride=true;
+bool spargeFlowFault=false;
 bool brewing=true,newStep=false,brewiePause=false,waterOverride=false;
 int brewieStep[22],brewieStepBuffer[22],leftTime=0,stepTime=0;
 enum {STEP_TIME=1,INLET_1=0,INLET_2=1,LOW=0};
@@ -32,6 +33,7 @@ int main(){
   assert(calls==1 && b.speed==120 && !m.speed && !inlet[0] && !inlet[1]);
   printf("transition scenario %d PASS\n",scenario);
  }
+ spargeFlowFault=true;stepActive=false;newStep=true;calls=0;brewieStepBuffer[0]=7;Step_Change();assert(calls==0 && newStep);puts("fault blocks buffered recipe PASS");
 }
 '''
 with tempfile.TemporaryDirectory() as d:
