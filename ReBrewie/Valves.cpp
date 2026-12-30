@@ -14,6 +14,50 @@ uint16_t valveFaultLatch = 0;
 uint8_t valvePWM = 0;
 uint8_t valveCount = 0;
 
+struct ValveAction {
+  uint8_t valve;
+  uint16_t angle;
+};
+static ValveAction valveQueue[10];
+static uint8_t valveQueueCount = 0;
+static uint8_t valveQueueHead = 0;
+static bool valveMoving = false;
+static uint8_t valveMovingIndex = 0;
+static uint16_t valveMovingAngle = 0;
+static uint32_t valveMoveStart = 0;
+static uint32_t valveMoveSum = 0;
+static uint16_t valveMoveSamples = 0;
+static uint16_t valveRequested[10] = {255,255,255,255,255,255,255,255,255,255};
+
+bool Valve_Movement_Busy() {
+  return valveMoving || valveQueueCount != 0;
+}
+
+void Valve_Cancel() {
+  TIMSK4 &= ~(_BV(TOIE4) + _BV(OCIE4A));
+  digitalWrite(PWR_EN_SERVO, LOW);
+  valveMoving = false;
+  valveQueueCount = 0;
+  valveQueueHead = 0;
+  valveMoveSamples = 0;
+  valveMoveSum = 0;
+}
+
+static uint16_t normalizeValveAngle(uint8_t angle) {
+  if (angle == 0) return VALVE_CLOSE_ANGLE;
+  if (angle == 1 || angle == 255) return VALVE_OPEN_ANGLE;
+  if (angle <= VALVE_CLOSE_ANGLE) return angle;
+  return UINT16_MAX;
+}
+
+static bool queueHasAction(uint8_t valve,uint16_t angle) {
+  for (uint8_t i=0;i<valveQueueCount;i++) {
+    const uint8_t index=(uint8_t)((valveQueueHead+i)%10);
+    if (valveQueue[index].valve==valve && valveQueue[index].angle==angle) return true;
+  }
+  return false;
+}
+
 // Main-loop only. The existing qualified low-current threshold is unchanged.
 static void latchValveFault(uint8_t valve, uint16_t current, uint8_t target) {
   const uint16_t bit = valve < 10 ? (uint16_t)(1U << valve) : 0x8000U;
@@ -29,72 +73,81 @@ bool setValve(uint8_t valve, uint8_t angle) {
     Serial.println("!Bad Valve Index");
     return false;
   }
-  uint16_t setAngle = 0;
-
-  // Use 0 and 1 to mean closed and open, but also allow for custom angles for higher values
-  if (angle == 0) {
-    // Valve Closed 
-    setAngle = VALVE_CLOSE_ANGLE; 
-  } else if (angle == 1) {
-    setAngle = VALVE_OPEN_ANGLE;
-  } else if (angle <= VALVE_CLOSE_ANGLE) {
-    setAngle = angle;
-  } else if (angle == 255) {
-    setAngle = VALVE_OPEN_ANGLE;
-  } else {
+  const uint16_t setAngle = normalizeValveAngle(angle);
+  if (setAngle == UINT16_MAX) {
     latchValveFault(valve, UINT16_MAX, angle);
     Serial.println("!Bad Valve Setpoint");
     return false;
   }
-
-  if (valveState[valve] != setAngle) {
-    digitalWrite(PWR_EN_SERVO, HIGH);
-    valvePWM = valve;
-    TCNT4 = ICR4;
-    OCR4A = 1200 + (uint16_t)(setAngle*10);
-    TIMSK4 |= _BV(TOIE4) + _BV(OCIE4A);
-     
-    // Servo seems to take 100ms to react to a change
-    uint32_t servoTime = millis();
-    uint32_t valveSum = 0;
-    uint16_t valveSamples = 0;
-    while(millis() - servoTime < 250) {
-      valveSum += analogRead(I_VALVES);
-      valveSamples++;
-    }
-    uint16_t valveI = (uint16_t)(valveSum/valveSamples);
-    //if (valveI > 80) {
-      while(millis() - servoTime < 650) {
-        valveSum += analogRead(I_VALVES);
-        valveSamples++;
-      }
-    //}
-    delay(150);
-    TIMSK4 &= ~(_BV(TOIE4) + _BV(OCIE4A));
-    valveI = (uint16_t)(valveSum/valveSamples);
-    valveLastCurrent[valve] = valveI;
-    //Serial.println(valveI);
-    if (valveI < 30) {
-      // Valve likely unplugged/broken
-      if (valveError[valve] < 255) valveError[valve]++;
-      // Cache is not feedback. Mark the failed position unknown so an
-      // explicit shutdown may request closure instead of skipping it.
-      valveState[valve] = 255;
-      digitalWrite(PWR_EN_SERVO, LOW);
-      latchValveFault(valve, valveI, (uint8_t)setAngle);
-      return false;
-    } else if (valveI < 90) {
-      // Valve likely did not move, but is plugged in
-    } else {
-      valveError[valve] = 0;
-    }
-    valveState[valve] = setAngle;
+  if (valveFaultLatch) return false;
+  if (valveRequested[valve] == setAngle && !valveMoving && valveState[valve] == setAngle) {
     digitalWrite(PWR_EN_SERVO, LOW);
-  } else {
-    // Cached commands do not need servo power.
-    digitalWrite(PWR_EN_SERVO, LOW);
+    return valveState[valve] > VALVE_CLOSE_ANGLE;
   }
-  return valveState[valve] > VALVE_CLOSE_ANGLE;
+  valveRequested[valve] = setAngle;
+  if (!queueHasAction(valve,setAngle)) {
+    if (valveQueueCount >= 10) Valve_Cancel();
+    if (valveQueueCount >= 10) return false;
+    const uint8_t tail=(uint8_t)((valveQueueHead+valveQueueCount)%10);
+    valveQueue[tail].valve=valve;
+    valveQueue[tail].angle=setAngle;
+    valveQueueCount++;
+  }
+  return false;
+}
+
+void Valve_Process() {
+  if (valveFaultLatch) {
+    Valve_Cancel();
+    return;
+  }
+  if (!valveMoving) {
+    if (valveQueueCount==0) return;
+    const ValveAction action=valveQueue[valveQueueHead];
+    valveQueueHead=(uint8_t)((valveQueueHead+1)%10);
+    valveQueueCount--;
+    if (valveState[action.valve]==action.angle) {
+      valveRequested[action.valve]=action.angle;
+      return;
+    }
+    valveMoving=true;
+    valveMovingIndex=action.valve;
+    valveMovingAngle=action.angle;
+    valveMoveStart=millis();
+    valveMoveSum=0;
+    valveMoveSamples=0;
+    valveState[action.valve]=255;
+    digitalWrite(PWR_EN_SERVO,HIGH);
+    valvePWM=action.valve;
+    TCNT4=ICR4;
+    OCR4A=1200+(uint16_t)(action.angle*10);
+    TIMSK4|=_BV(TOIE4)+_BV(OCIE4A);
+  }
+  const uint32_t elapsed=millis()-valveMoveStart;
+  if (elapsed<650) {
+    valveMoveSum+=analogRead(I_VALVES);
+    valveMoveSamples++;
+    return;
+  }
+  if (elapsed<800) return;
+  TIMSK4 &= ~(_BV(TOIE4)+_BV(OCIE4A));
+  digitalWrite(PWR_EN_SERVO,LOW);
+  const uint16_t valveI=valveMoveSamples ? (uint16_t)(valveMoveSum/valveMoveSamples) : 0;
+  valveLastCurrent[valveMovingIndex]=valveI;
+  valveMoving=false;
+  if (valveI<30) {
+    if (valveError[valveMovingIndex]<255) valveError[valveMovingIndex]++;
+    valveState[valveMovingIndex]=255;
+    latchValveFault(valveMovingIndex,valveI,(uint8_t)valveMovingAngle);
+    Valve_Cancel();
+    return;
+  }
+  if (valveI<90) {
+  } else {
+    valveError[valveMovingIndex]=0;
+  }
+  valveState[valveMovingIndex]=(uint8_t)valveMovingAngle;
+  valveRequested[valveMovingIndex]=(uint16_t)valveMovingAngle;
 }
 
 ISR(TIMER4_COMPA_vect){

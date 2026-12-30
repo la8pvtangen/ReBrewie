@@ -20,6 +20,12 @@ struct Brewie {void SetHeating(){} void SetCooling(){} void setTemperatures(floa
 Brewie *brewie=&br;
 int valve[16];
 void setValve(int i,int v){valve[i]=v;}
+bool valveRoutePending=false;
+int16_t pendingMashPump=0,pendingBoilPump=0,pendingPumpOutMode=0;
+float pendingMashTemperature=0,pendingBoilTemperature=0;
+uint8_t pendingSecondary=0,pendingWaterInlet=0,pendingWater=0;
+bool pendingSpargeOverride=false,pendingWaterFill=false;
+bool Valve_Movement_Busy(){return false;}
 '''
 prefix+="\nenum { UNUSED=0,"+",".join(fields)+"};\nenum {"+",".join(valves)+"};\n"
 suffix=r'''

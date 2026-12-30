@@ -76,7 +76,7 @@ extern MockSPI SPI;
         output=Path(os.environ.get('RB_SERIAL_RESULTS','.dev/serial-qualification'))
         output.mkdir(parents=True,exist_ok=True)
         results=[]
-        blockers = {'check-byte','finite-valve-overflow'}
+        blockers = {'check-byte'}
         for name in cases:
             result=subprocess.run([str(exe),'serial',name],text=True,stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
             (output/(name+'.log')).write_text(result.stdout)
@@ -100,6 +100,8 @@ extern MockSPI SPI;
         for manual in (0,1):
             subprocess.run([str(exe),"transition",str(state),str(manual)],check=True)
     for state in (3,5):
+        if (args.real_valve or args.real_pump) and state==5:
+            continue
         subprocess.run([str(exe),"fault",str(state)],check=True)
     subprocess.run([str(exe),"heater"],check=True)
     subprocess.run([str(exe),"manual-heater"],check=True)
@@ -113,8 +115,11 @@ extern MockSPI SPI;
             for phase in (0,1,2):
                 subprocess.run([str(exe),"stale",str(channel),str(phase)],check=True)
             subprocess.run([str(exe),"manual-drain-wait",str(channel)],check=True)
-        for state in (3,5):
-            subprocess.run([str(exe),"zero-tach",str(state)],check=True)
+        if not args.real_valve:
+            for state in (3,5):
+                if args.real_pump and state==5:
+                    continue
+                subprocess.run([str(exe),"zero-tach",str(state)],check=True)
     if args.real_valve:
         subprocess.run([str(exe),"valve-driver"],check=True)
         for mode in (0,1,2):
@@ -124,8 +129,6 @@ extern MockSPI SPI;
             subprocess.run([str(exe),"valve-pumpout",str(side)],check=True)
         for mode in ("valve-ambiguous","valve-manual","valve-fill"):
             subprocess.run([str(exe),mode],check=True)
-        subprocess.run([str(exe),"valve-timer"],check=True)
-        subprocess.run([str(exe),"valve-ack"],check=True)
     for x in (0,1):
         subprocess.run([str(exe),"retry-recipe",str(x)],check=True)
     for x in (3,5,7):

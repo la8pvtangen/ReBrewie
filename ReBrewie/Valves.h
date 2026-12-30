@@ -33,6 +33,9 @@ extern uint8_t valvePWM;
 extern uint8_t valveCount;
 
 bool setValve(uint8_t, uint8_t);
+void Valve_Process();
+void Valve_Cancel();
+bool Valve_Movement_Busy();
 
 #endif
 

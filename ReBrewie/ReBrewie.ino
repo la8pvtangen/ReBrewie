@@ -52,6 +52,17 @@ bool brewieStepRequestFlag = false;
 bool requestNextStep = false;
 uint8_t stepChangeState = 0;
 uint32_t stepChangeTime = 0;
+bool valveRoutePending = false;
+int16_t pendingMashPump = 0;
+int16_t pendingBoilPump = 0;
+uint8_t pendingPumpOutMode = 0;
+float pendingMashTemperature = 0.0;
+float pendingBoilTemperature = 0.0;
+uint8_t pendingSecondary = 0;
+uint8_t pendingWaterInlet = 0;
+uint8_t pendingWater = 0;
+bool pendingSpargeOverride = false;
+bool pendingWaterFill = false;
 
 // MCU step variables
 int16_t brewieStepBuffer[22];
@@ -131,6 +142,20 @@ void setup() {
 }
 
 void loop() {
+  Valve_Process();
+  if (!Valve_Movement_Busy() && valveRoutePending) {
+    mashPump->setPumpSpeed(pendingMashPump);
+    boilPump->setPumpSpeed(pendingBoilPump);
+    if (pendingPumpOutMode == 1) mashPump->setPumpOut();
+    else if (pendingPumpOutMode == 2) boilPump->setPumpOut();
+    if (pendingSecondary == 4 && pendingWaterInlet == 1) digitalWrite(INLET_1,HIGH);
+    if (pendingWater == 0 && pendingWaterInlet == 1) digitalWrite(INLET_1,HIGH);
+    brewie->setTemperatures(pendingMashTemperature,pendingBoilTemperature);
+    spargeOverride=pendingSpargeOverride;
+    brewieWaterFill=pendingWaterFill;
+    stepActive=true;
+    valveRoutePending=false;
+  }
   if (powerOn) {
     Process_Sensors();
     brewie->Temperature_Control();
@@ -367,11 +392,11 @@ void Brewie_Command_Decode() {
       } else if (commandNum == 11) {
         digitalWrite(INLET_1, LOW);
       } else if (commandNum == 24) {
-        mashPump->setPumpSpeed(255);
+        if (!Valve_Movement_Busy()) mashPump->setPumpSpeed(255);
       } else if (commandNum == 25) {
         mashPump->setPumpSpeed(0);
       } else if (commandNum == 26) {
-        boilPump->setPumpSpeed(255);
+        if (!Valve_Movement_Busy()) boilPump->setPumpSpeed(255);
       } else if (commandNum == 27) {
         boilPump->setPumpSpeed(0);
       } else if (commandNum == 28) {
@@ -774,16 +799,9 @@ void Process_Step() {
     if (valveFaultLatch) return;
   }
 
-  mashPump->setPumpSpeed(effective_STEP_MASH_PUMP);
-  boilPump->setPumpSpeed(effective_STEP_BOIL_PUMP);
   uint8_t pumpOutMode = 0;
-  if (brewieStep[STEP_PRIMARY] == 4 && effective_STEP_MASH_PUMP > 0) {
-    mashPump->setPumpOut();
-    pumpOutMode = 1;
-  } else if (brewieStep[STEP_PRIMARY] == 5 && effective_STEP_BOIL_PUMP > 0) {
-    boilPump->setPumpOut();
-    pumpOutMode = 2;
-  }
+  if (brewieStep[STEP_PRIMARY] == 4 && effective_STEP_MASH_PUMP > 0) pumpOutMode = 1;
+  else if (brewieStep[STEP_PRIMARY] == 5 && effective_STEP_BOIL_PUMP > 0) pumpOutMode = 2;
   RBLog(RB_PUMP_MODE, pumpOutMode, effective_STEP_MASH_PUMP, effective_STEP_BOIL_PUMP);
   RBLog(zeroTimeStep ? RB_VALVES_SKIPPED : RB_EFFECTIVE_VALVES,
         effective_STEP_MASH_INLET, effective_STEP_BOIL_RETURN,
@@ -791,19 +809,29 @@ void Process_Step() {
   RBLog(RB_EFFECTIVE_PUMPS, effective_STEP_MASH_PUMP, effective_STEP_BOIL_PUMP,
         spargeOverride, brewieWaterFill);
 
-  // Secondary 4 preserves its inlet request, but only after route setup.
-  if (brewieStep[STEP_SECONDARY] == 4 && brewieStep[STEP_WATER_INLET] == 1) {
-    digitalWrite(INLET_1, HIGH);
+  pendingMashPump = effective_STEP_MASH_PUMP;
+  pendingBoilPump = effective_STEP_BOIL_PUMP;
+  pendingPumpOutMode = pumpOutMode;
+  pendingMashTemperature = mashSetTemp;
+  pendingBoilTemperature = boilSetTemp;
+  pendingSecondary = brewieStep[STEP_SECONDARY];
+  pendingWaterInlet = brewieStep[STEP_WATER_INLET];
+  pendingWater = brewieStep[STEP_WATER];
+  pendingSpargeOverride = spargeOverride;
+  pendingWaterFill = brewieWaterFill;
+  if (Valve_Movement_Busy()) {
+    valveRoutePending = true;
+    stepActive = false;
+  } else {
+    mashPump->setPumpSpeed(pendingMashPump);
+    boilPump->setPumpSpeed(pendingBoilPump);
+    if (pumpOutMode == 1) mashPump->setPumpOut();
+    else if (pumpOutMode == 2) boilPump->setPumpOut();
+    if (pendingSecondary == 4 && pendingWaterInlet == 1) digitalWrite(INLET_1,HIGH);
+    if (pendingWater == 0 && pendingWaterInlet == 1) digitalWrite(INLET_1,HIGH);
+    brewie->setTemperatures(pendingMashTemperature,pendingBoilTemperature);
+    stepActive = true;
   }
-  // Turn on water, for automatic cleaning
-  if (brewieStep[STEP_WATER] == 0) {
-    if (brewieStep[STEP_WATER_INLET] == 1) {
-      digitalWrite(INLET_1, HIGH);
-    }
-  }
-  brewie->setTemperatures(mashSetTemp, boilSetTemp);
-  
-  stepActive = true;
 }
 
 bool Step_Complete() {
@@ -1171,13 +1199,10 @@ void Run_Sparge() {
         if (spargeNull < (uint16_t)(22*toLiter)) {
           // Run mash pump to boil side
           setValve(VALVE_BOIL_RET, VALVE_CLOSE);
-          if (valveFaultLatch) return;
           setValve(VALVE_MASH_IN, VALVE_CLOSE);
-          if (valveFaultLatch) return;
           setValve(VALVE_MASH_RET, VALVE_OPEN);
-          if (valveFaultLatch) return;
           setValve(VALVE_BOIL_IN, VALVE_OPEN); 
-          if (valveFaultLatch) return;
+          if (valveFaultLatch || Valve_Movement_Busy()) return;
           mashPump->setPumpSpeed(spargePumpSpeed);
           spargeTime = millis();
           spargeStep++;
@@ -1190,12 +1215,11 @@ void Run_Sparge() {
         break;
       case 3:
         if (mashPump->pumpFlow() > mashSide) {
-          spargeStep++;
           mashPump->setPumpSpeed(0);
           setValve(VALVE_MASH_RET, VALVE_CLOSE);
-          if (valveFaultLatch) return;
           setValve(VALVE_BOIL_IN, VALVE_CLOSE);
-          if (valveFaultLatch) return;
+          if (valveFaultLatch || Valve_Movement_Busy()) return;
+          spargeStep++;
           spargeTime = millis();
         } else if (millis() - spargeTime > 60000) {
           mashPump->setPumpSpeed(0);
@@ -1213,9 +1237,8 @@ void Run_Sparge() {
         if (millis() - spargeTime > 4000) {
           boilHigh = massSensor;
           setValve(VALVE_BOIL_RET, VALVE_OPEN);
-          if (valveFaultLatch) return;
           setValve(VALVE_MASH_IN, VALVE_OPEN);
-          if (valveFaultLatch) return;
+          if (valveFaultLatch || Valve_Movement_Busy()) return;
           boilPump->setPumpSpeed(spargePumpSpeed);
           spargeTime = millis();
           spargeStep++;
@@ -1240,13 +1263,10 @@ void Run_Sparge() {
         // Stop
         boilPump->setPumpSpeed(0);
         setValve(VALVE_BOIL_RET, VALVE_CLOSE);
-        if (valveFaultLatch) return;
         setValve(VALVE_MASH_RET, VALVE_OPEN);
-        if (valveFaultLatch) return;
         setValve(VALVE_BOIL_IN, VALVE_CLOSE);
-        if (valveFaultLatch) return;
         setValve(VALVE_MASH_IN, VALVE_OPEN);
-        if (valveFaultLatch) return;
+        if (valveFaultLatch || Valve_Movement_Busy()) return;
         mashFlowResult = mashPump->pumpFlow();
         mashTotalFlow = mashPump->flowTotal();
         mashPump->setPumpSpeed(spargePumpSpeed);
@@ -1434,9 +1454,8 @@ void Fill_Boil_Tank() {
         break;
       case 6:
         setValve(VALVE_BOIL_RET, VALVE_OPEN);
-        if (valveFaultLatch) return;
         setValve(VALVE_BOIL_IN, VALVE_OPEN);
-        if (valveFaultLatch) return;
+        if (valveFaultLatch || Valve_Movement_Busy()) return;
         boilPump->setPumpSpeed(255);
         waterTime = millis();
         temperatureTime = waterTime;
@@ -1454,9 +1473,8 @@ void Fill_Boil_Tank() {
           }
           boilPump->setPumpSpeed(0);
           setValve(VALVE_BOIL_RET, VALVE_CLOSE);
-          if (valveFaultLatch) return;
           setValve(VALVE_BOIL_IN, VALVE_CLOSE);
-          if (valveFaultLatch) return;
+          if (valveFaultLatch || Valve_Movement_Busy()) return;
           waterTime = millis();
           fillTarget = ((float)brewieStep[STEP_WATER]/10.0);
         }
@@ -1472,9 +1490,8 @@ void Fill_Boil_Tank() {
           fillStep = 2;
           boilPump->setPumpSpeed(0);
           setValve(VALVE_BOIL_RET, VALVE_CLOSE);
-          if (valveFaultLatch) return;
           setValve(VALVE_BOIL_IN, VALVE_CLOSE);
-          if (valveFaultLatch) return;
+          if (valveFaultLatch || Valve_Movement_Busy()) return;
         }
         break;
       case 8:
@@ -2051,6 +2068,7 @@ void Initialize_2560() {
 }
 
 void Close_All_Valves() {
+  Valve_Cancel();
   brewie->setTemperatures(0,0);
   digitalWrite(INLET_1, LOW);
   digitalWrite(INLET_2, LOW);
@@ -2071,6 +2089,9 @@ void Close_All_Valves() {
 void Brewie_Reset() {
   const bool rbHadFault = spargeFlowFault;
   const uint8_t rbHadThermalFault = thermalFaultLatch;
+  valveRoutePending=false;
+  pendingMashPump=0;
+  pendingBoilPump=0;
   thermalFaultLatch = 0;
   pendingThermalFaults = 0;
   spargeFlowFault = false;

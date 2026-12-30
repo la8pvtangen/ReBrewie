@@ -15,6 +15,7 @@ using namespace std;
 uint32_t clock_ms=0;
 uint32_t millis(){return clock_ms;}
 bool spargeOverride=true, brewiePause=false, spargeFlowFault=false;
+bool Valve_Movement_Busy(){return false;}
 uint16_t massSensor=1000;
 float toLiter=100;
 uint8_t spargePumpSpeed=100;

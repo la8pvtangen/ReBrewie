@@ -136,10 +136,10 @@ static void serialCase(const std::string& name){
         valveAckDelay();check(!Serial.dropped,"single short command fits finite ring");
     }else if(name=="finite-valve-overflow"){
         auto r=recipe(0,6,30);route(r,0,0,1,1,1,1);
-        auto p=payload(boil(1,300));queuedDuringValve=serialFrame(p,120);queueCopies=3;
+        queuedDuringValve=serialFrame("P125",120);queueCopies=3;
         send(r);accept(0);advance(500);
-        check(Serial.dropped>0,"retries overflow actual-capacity ring during blocking valve moves");
-        std::cout<<"BLOCKER finite UART dropped_bytes="<<Serial.dropped<<" queued_copies="<<copiesInjected<<"\n";
+        check(Serial.dropped==0,"cooperative valve movement retains all finite-ring bytes");
+        std::cout<<"OBSERVATION finite UART dropped_bytes="<<Serial.dropped<<" queued_copies="<<copiesInjected<<"\n";
         advanceClock(101);Brewie_Read();const auto from=Serial.tx.size();serialFeed(serialFrame("P125",121));
         check(Serial.tx.size()==from+6,"recovery after finite-buffer loss");
     }else if(name=="fuzz"){
