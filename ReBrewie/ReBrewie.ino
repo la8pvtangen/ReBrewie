@@ -1127,8 +1127,13 @@ void Run_Sparge() {
         } else if (mashSide > 3200) {
           mashSide = 3200;
         }
-        boilPump->setFlowScale(((float)deltaBoil/toLiter)/boilPump->flowTotal()*1000.0);
-        mashPump->setFlowScale(((float)deltaMash/toLiter)/mashTotalFlow*1000.0);
+        // Retain existing calibration when no valid positive flow sample exists.
+        if (toLiter > 0 && boilPump->flowTotal() > 0 && deltaBoil > 0) {
+          boilPump->setFlowScale(((float)deltaBoil/toLiter)/boilPump->flowTotal()*1000.0);
+        }
+        if (toLiter > 0 && mashTotalFlow > 0 && deltaMash > 0) {
+          mashPump->setFlowScale(((float)deltaMash/toLiter)/mashTotalFlow*1000.0);
+        }
         Serial.print("Sparge Null: ");
         Serial.print(spargeNull);
         Serial.print("Mash Adjustment: ");
