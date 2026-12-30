@@ -17,3 +17,5 @@ jobs:
       - run: python3 tests/transition_regression.py
       - run: python3 tests/recipe_preservation.py
       - run: python3 tests/resume_regression.py
+
+      - run: python3 tests/diagnostics_regression.py

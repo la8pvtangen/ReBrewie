@@ -5,7 +5,9 @@ resume=s.split("} else if (commandNum == 2) {     // Continue",1)[1].split("} el
 prefix=r'''
 #include <cassert>
 #include <cstdio>
+#include "rb_test_support.h"
 bool spargeFlowFault=false,brewing=false,brewiePause=true,safetyShutdown=false,errorNotification=false,waterOverride=false,brewieStepRequestFlag=false;
+const uint8_t mcuVersion=7;
 int totalTime=0,acMeasure=0,processed=0,started=0,pauses=0,notifications=0;
 enum {VENT_FAN,POWER_FAN,HIGH};
 void digitalWrite(int,int){}
@@ -19,15 +21,15 @@ struct S {void println(const char*){}} Serial;
 suffix=r'''
 int main(){
  spargeFlowFault=true;Resume();assert(pauses==1 && !brewing && brewiePause && !processed && !notifications);
- puts("fault blocks Continue PASS");
+ assert(rbHas(RB_RESUME,0,1)); puts("fault blocks Continue PASS");
  Start();assert(pauses==2 && !brewing && !started && !notifications);
- puts("fault blocks Start PASS");
+ assert(rbHas(RB_START,0,1)); puts("fault blocks Start PASS");
  spargeFlowFault=false;Resume();assert(brewing && !brewiePause && processed==1 && notifications==1);
- puts("normal Continue PASS");
+ assert(rbHas(RB_RESUME,1,0)); puts("normal Continue PASS");
 }
 '''
 with tempfile.TemporaryDirectory() as d:
  p=pathlib.Path(d)/"test.cpp";p.write_text(prefix+"\nvoid Start(){"+start+"}\nvoid Resume(){"+resume+"}\n"+suffix)
  exe=pathlib.Path(d)/"test"
- subprocess.run(["g++","-std=c++17",str(p),"-o",str(exe)],check=True)
+ subprocess.run(["g++","-std=c++17","-Itests",str(p),"-o",str(exe)],check=True)
  subprocess.run([str(exe)],check=True)

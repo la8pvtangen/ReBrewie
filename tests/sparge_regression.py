@@ -7,6 +7,7 @@ routine = source[start:end]
 prefix = r'''
 #include <cstdint>
 #include <cstdio>
+#include "rb_test_support.h"
 #include <cstdlib>
 #include <cmath>
 using namespace std;
@@ -36,6 +37,7 @@ int main(int argc,char** argv){
  int scenario=atoi(argv[1]);
  Run_Sparge(); clock_ms=4001; Run_Sparge(); Run_Sparge();
  if(m.speed==0) return 2;
+ assert(rbHas(RB_SPARGE_STATE,2,3));
  if(scenario==0){
    clock_ms+=60001; Run_Sparge(); Run_Sparge();
  }else{
@@ -48,10 +50,12 @@ int main(int argc,char** argv){
      Run_Sparge(); Run_Sparge(); clock_ms+=4001; Run_Sparge();
      clock_ms+=15001; Run_Sparge(); Run_Sparge();
      printf("calibration scenario=%d mash=%d boil=%d pause=%d\\n",scenario,m.calibrations,b.calibrations,brewiePause);
+     assert(rbHas(RB_CALIBRATION,0,scenario==3) && rbHas(RB_CALIBRATION,1,scenario==3));
      return (!brewiePause && !spargeFlowFault && m.calibrations==(scenario==3) && b.calibrations==(scenario==3))?0:4;
    }
  }
  printf("timeout scenario=%d mash=%d boil=%d pause=%d\\n",scenario,m.speed,b.speed,brewiePause);
+ assert(rbHas(RB_SPARGE_TIMEOUT,scenario==0?3:5,1));
  return (m.speed==0 && b.speed==0 && brewiePause && spargeFlowFault)?0:1;
 }
 '''
@@ -59,6 +63,6 @@ with tempfile.TemporaryDirectory() as d:
  p=pathlib.Path(d)/"test.cpp"
  p.write_text(prefix+routine+suffix)
  exe=pathlib.Path(d)/"test"
- subprocess.run(["g++","-std=c++17",str(p),"-o",str(exe)],check=True)
+ subprocess.run(["g++","-std=c++17","-Itests",str(p),"-o",str(exe)],check=True)
  for scenario in range(4):
   subprocess.run([str(exe),str(scenario)],check=True)

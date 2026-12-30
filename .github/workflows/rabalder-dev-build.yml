@@ -25,6 +25,7 @@ jobs:
           python3 tests/transition_regression.py
           python3 tests/recipe_preservation.py
           python3 tests/resume_regression.py
+          python3 tests/diagnostics_regression.py
       - name: Set up Arduino CLI
         uses: arduino/setup-arduino-cli@v2.0.0
         with:
@@ -39,7 +40,7 @@ jobs:
         run: |
           git merge-base --is-ancestor eea949f6c73f2ffba4e056b86cfd1728909ca0ab HEAD
           grep -F '#include "B20Plus.h"' ReBrewie/ReBrewie.ino
-          arduino-cli compile --fqbn arduino:avr:mega:cpu=atmega2560 --output-dir build ReBrewie
+          arduino-cli compile --fqbn arduino:avr:mega:cpu=atmega2560 --build-property "compiler.cpp.extra_flags=-DRB_BUILD_ID=0x${GITHUB_SHA:0:8}UL" --output-dir build ReBrewie
           test -s build/ReBrewie.ino.hex
       - name: Record build and validate Intel HEX
         run: |

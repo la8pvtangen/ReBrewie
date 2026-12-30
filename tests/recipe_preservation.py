@@ -7,6 +7,7 @@ prefix=r'''
 #include <cstdint>
 #include <cassert>
 #include <cstdio>
+#include "rb_test_support.h"
 int16_t brewieStep[32];
 bool spargeOverride=false,brewieWaterFill=false,stepActive=false;
 int currStep=0,spargePumpSpeed=0;
@@ -28,7 +29,8 @@ int main(){
  brewieStep[STEP_MASH_INLET]=1;brewieStep[STEP_BOIL_RETURN]=1;
  brewieStep[STEP_MASH_RETURN]=1;brewieStep[STEP_BOIL_INLET]=1;
  for(int i=0;i<2;i++){
-  spargeOverride=false;Process_Step();
+  rbEvents.clear();spargeOverride=false;Process_Step();
+  assert(rbHas(RB_RECIPE_PUMPS,100,100) && rbHas(RB_EFFECTIVE_PUMPS,0,0));
   assert(spargeOverride && spargePumpSpeed==100 && m.speed==0 && b.speed==0);
   assert(brewieStep[STEP_MASH_PUMP]==100 && brewieStep[STEP_BOIL_PUMP]==100);
   assert(brewieStep[STEP_MASH_INLET]==1 && brewieStep[STEP_BOIL_RETURN]==1 && brewieStep[STEP_MASH_RETURN]==1 && brewieStep[STEP_BOIL_INLET]==1);
@@ -37,7 +39,8 @@ int main(){
  }
  spargeOverride=false;brewieStep[STEP_SECONDARY]=0;brewieStep[STEP_MASH_PUMP]=0;
  brewieStep[STEP_BOIL_PUMP]=120;brewieStep[STEP_MASH_INLET]=0;brewieStep[STEP_MASH_RETURN]=0;
- Process_Step();
+ rbEvents.clear();Process_Step();
+ assert(rbHas(RB_RECIPE_PUMPS,0,120) && rbHas(RB_EFFECTIVE_PUMPS,0,120));
  assert(!spargeOverride && m.speed==0 && b.speed==120 && !valve[VALVE_MASH_IN] && valve[VALVE_BOIL_IN]==1 && valve[VALVE_BOIL_RET]==1);
  puts("ordinary boil routing PASS");
 }
@@ -45,5 +48,5 @@ int main(){
 with tempfile.TemporaryDirectory() as d:
  f=pathlib.Path(d)/"test.cpp";f.write_text(prefix+p+suffix)
  exe=pathlib.Path(d)/"test"
- subprocess.run(["g++","-std=c++17",str(f),"-o",str(exe)],check=True)
+ subprocess.run(["g++","-std=c++17","-Itests",str(f),"-o",str(exe)],check=True)
  subprocess.run([str(exe)],check=True)

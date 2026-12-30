@@ -8,6 +8,7 @@
 #include "Valves.h"
 #include "Pressure.h"
 #include "Notifications.h"
+#include "RabalderDiagnostics.h"
 
 // Brewie Version setup
 #include "B20Plus.h"
@@ -148,6 +149,9 @@ void loop() {
     Brewie_Read();
   }
   Brewie_Status();
+#if RB_DIAGNOSTICS
+  rbDiagnostics.drain(Serial, millis(), currStep);
+#endif
 }
 
 bool Brewie_Read() {
@@ -381,6 +385,7 @@ void Brewie_Command_Decode() {
         if (spargeFlowFault) {
           Serial.println("!Start blocked: unresolved sparge flow fault");
           Brewie_Pause();
+          RBLog(RB_START, 0, 1);
         } else {
         //statusTime = millis();
         totalTime = 0;
@@ -391,6 +396,8 @@ void Brewie_Command_Decode() {
         digitalWrite(POWER_FAN, HIGH);
         brewie->Start();
         EnableNotifications(true);
+        RBLog(RB_IDENTITY, 8, mcuVersion, (RB_BUILD_ID >> 16), RB_BUILD_ID & 0xFFFF);
+        RBLog(RB_START, 1, 0);
         }
       } else if (commandNum == 1) {     // Pause
         Brewie_Pause();
@@ -398,6 +405,7 @@ void Brewie_Command_Decode() {
         if (spargeFlowFault) {
           Serial.println("!Resume blocked: unresolved sparge flow fault");
           Brewie_Pause();
+          RBLog(RB_RESUME, 0, 1);
         } else {
         brewing = true;
         brewiePause = false;
@@ -413,6 +421,7 @@ void Brewie_Command_Decode() {
         Process_Step();
         digitalWrite(VENT_FAN, HIGH);
         digitalWrite(POWER_FAN, HIGH);
+        RBLog(RB_RESUME, 1, 0);
         }
       } else if (commandNum == 4) {     // Next step
         if (brewieStepRequestFlag == false || lastStep == true) {
@@ -422,11 +431,15 @@ void Brewie_Command_Decode() {
             boilPump->setPumpSpeed(0);
             digitalWrite(INLET_1, LOW);
             digitalWrite(INLET_2, LOW);
+            RBLog(RB_TRANSFER_STOP, 1, spargeOverride, brewieWaterFill);
           }
           requestNextStep = true;
           stepActive = false;
           brewieWaterFill = false;
           spargeOverride = false;
+          RBLog(RB_NEXT, 1);
+        } else {
+          RBLog(RB_NEXT, 0);
         }
       } else if (commandNum == 5) {     // Developer Mode/Fast water readings
         if (brewieData[brewieCommand[1][0]] == '1') {
@@ -549,6 +562,7 @@ void Step_Change() {
           boilPump->setPumpSpeed(0);
           digitalWrite(INLET_1, LOW);
           digitalWrite(INLET_2, LOW);
+          RBLog(RB_TRANSFER_STOP, 2, spargeOverride, brewieWaterFill);
         }
         spargeOverride = false;
         brewieWaterFill = false;
@@ -559,6 +573,7 @@ void Step_Change() {
         stepTime = 0;
         brewiePause = false;
         newStep = false;
+        RBLog(RB_STEP_ACCEPT, brewieStep[0]);
         Process_Step();
       }
       waterOverride = false;
@@ -581,6 +596,10 @@ void Process_Step() {
   int16_t effective_STEP_MASH_RETURN = brewieStep[STEP_MASH_RETURN];
   int16_t effective_STEP_BOIL_INLET = brewieStep[STEP_BOIL_INLET];
   currStep = brewieStep[0];
+  RBLog(RB_RECIPE_PUMPS, effective_STEP_MASH_PUMP, effective_STEP_BOIL_PUMP,
+        brewieStep[STEP_PRIMARY], brewieStep[STEP_SECONDARY]);
+  RBLog(RB_RECIPE_VALVES, effective_STEP_MASH_INLET, effective_STEP_BOIL_RETURN,
+        effective_STEP_MASH_RETURN, effective_STEP_BOIL_INLET);
 
   float mashSetTemp = (float)brewieStep[STEP_MASH_TEMP]/10.0;
   float boilSetTemp = (float)brewieStep[STEP_BOIL_TEMP]/10.0;
@@ -706,6 +725,11 @@ void Process_Step() {
 
   mashPump->setPumpSpeed(effective_STEP_MASH_PUMP);
   boilPump->setPumpSpeed(effective_STEP_BOIL_PUMP);
+  RBLog(zeroTimeStep ? RB_VALVES_SKIPPED : RB_EFFECTIVE_VALVES,
+        effective_STEP_MASH_INLET, effective_STEP_BOIL_RETURN,
+        effective_STEP_MASH_RETURN, effective_STEP_BOIL_INLET);
+  RBLog(RB_EFFECTIVE_PUMPS, effective_STEP_MASH_PUMP, effective_STEP_BOIL_PUMP,
+        spargeOverride, brewieWaterFill);
 
   // Turn on water, for automatic cleaning
   if (brewieStep[STEP_WATER] == 0) {
@@ -765,6 +789,7 @@ bool Step_Complete() {
               boilPump->setPumpSpeed(0);
               digitalWrite(INLET_1, LOW);
               digitalWrite(INLET_2, LOW);
+              RBLog(RB_TRANSFER_STOP, 3, spargeOverride, brewieWaterFill);
             }
             stepActive = false;
             spargeOverride = false;
@@ -799,6 +824,7 @@ bool Step_Complete() {
       if (stepActive == false) {
         requestNextStep = true;
         stepComplete = true;
+        RBLog(RB_STEP_COMPLETE, brewieStep[STEP_PRIMARY]);
       }
     }
   }
@@ -1051,6 +1077,7 @@ void Run_Sparge() {
   static uint16_t flowResult = 0;
   static uint16_t mashFlowResult = 0;
   static float mashTotalFlow = 0.0;
+  const uint8_t rbPreviousSparge = spargeStep;
   if (spargeOverride && !brewiePause) {
     switch (spargeStep) {
       case 0:
@@ -1106,6 +1133,7 @@ void Run_Sparge() {
           spargeFlowFault = true;
           Brewie_Pause();
           Serial.println("!Sparge flow timeout");
+          RBLog(RB_SPARGE_TIMEOUT, rbPreviousSparge, 1, spargeFlowFault);
         }
         break;
       case 4:
@@ -1131,6 +1159,7 @@ void Run_Sparge() {
           spargeFlowFault = true;
           Brewie_Pause();
           Serial.println("!Sparge flow timeout");
+          RBLog(RB_SPARGE_TIMEOUT, rbPreviousSparge, 1, spargeFlowFault);
         }
         break;
       case 6:
@@ -1175,9 +1204,15 @@ void Run_Sparge() {
         // Retain existing calibration when no valid positive flow sample exists.
         if (toLiter > 0 && boilPump->flowTotal() > 0 && deltaBoil > 0) {
           boilPump->setFlowScale(((float)deltaBoil/toLiter)/boilPump->flowTotal()*1000.0);
+          RBLog(RB_CALIBRATION, 0, 1, deltaBoil);
+        } else {
+          RBLog(RB_CALIBRATION, 0, 0, deltaBoil);
         }
         if (toLiter > 0 && mashTotalFlow > 0 && deltaMash > 0) {
           mashPump->setFlowScale(((float)deltaMash/toLiter)/mashTotalFlow*1000.0);
+          RBLog(RB_CALIBRATION, 1, 1, deltaMash);
+        } else {
+          RBLog(RB_CALIBRATION, 1, 0, deltaMash);
         }
         Serial.print("Sparge Null: ");
         Serial.print(spargeNull);
@@ -1199,6 +1234,9 @@ void Run_Sparge() {
   } else {
     spargeStep = 0;
   }
+  if (rbPreviousSparge != spargeStep) {
+    RBLog(RB_SPARGE_STATE, rbPreviousSparge, spargeStep, massSensor, spargePumpSpeed);
+  }
 }
 
 // Automatic water fill:
@@ -1218,6 +1256,7 @@ void Fill_Boil_Tank() {
   static float massTempPrevious = 0;
   static uint32_t temperatureTime = 0;
   static uint32_t waterTimeout = 0;
+  const uint8_t rbPreviousFill = fillStep;
   
   if (brewieWaterFill && !brewiePause) {
     //uint16_t fillTargetRaw = (fillTarget*toLiter)+toLiterNull;
@@ -1449,6 +1488,9 @@ void Fill_Boil_Tank() {
   } else {
     fillStep = 0;
     //fastWaterReadings = false;
+  }
+  if (rbPreviousFill != fillStep) {
+    RBLog(RB_FILL_STATE, rbPreviousFill, fillStep, massSensor, brewieWaterFill);
   }
 }
 
@@ -1864,6 +1906,7 @@ void Initialize_2560() {
   digitalWrite(DRAIN_LIGHT, LOW);
   
   Serial.begin(115200);
+  RBLog(RB_IDENTITY, 8, mcuVersion, (RB_BUILD_ID >> 16), RB_BUILD_ID & 0xFFFF);
   DDRE |= 0x02;
   PORTE &= ~0x02;
 
@@ -1915,6 +1958,7 @@ void Close_All_Valves() {
 }
 
 void Brewie_Reset() {
+  const bool rbHadFault = spargeFlowFault;
   spargeFlowFault = false;
   currStep = -1;
   brewieStep[0] = -1;
@@ -1936,6 +1980,7 @@ void Brewie_Reset() {
   boilPump->setPumpSpeed(0);
   digitalWrite(INLET_1, LOW);
   digitalWrite(INLET_2, LOW);
+  RBLog(RB_RESET, rbHadFault);
 }
 
 void Power_On() {
@@ -1998,6 +2043,7 @@ void Power_Off() {
 }
 
 void Brewie_Pause() {
+  const bool rbWasPaused = brewiePause;
   brewiePause = true;
   if (currStep >= 0) {
     //brewiePause = true;
@@ -2008,6 +2054,7 @@ void Brewie_Pause() {
     //spargeOverride = false;
     brewing = false;
   }
+  if (!rbWasPaused) RBLog(RB_PAUSE, spargeFlowFault, safetyShutdown, brewing);
 }
 
 void Fast_Water_Readings() {
