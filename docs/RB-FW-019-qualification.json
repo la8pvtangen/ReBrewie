@@ -1,0 +1,88 @@
+{
+  "qualification": "RB-FW-019",
+  "date": "2026-12-31",
+  "branch": "rabalder/fw019-qualification",
+  "baseline_commit": "84c152f3a9a71a43febe4920081ed603edc35190",
+  "lifecycle_commit": "476dfa60dad55ca0b5d25886a3d60ec780ee274c",
+  "qualified_source_commit": "b062bf22e2a5ef458288977570c0126d6ab366b2",
+  "gates": {
+    "defined_host_regression": "PASS",
+    "independent_cases": "48/48",
+    "serial_cases": "16/16",
+    "historical_recipe_steps_local": "51/51",
+    "historical_duplicate_frames_local": "100/100",
+    "crc_algorithm": "PASS_STATIC_AND_LOG_EVIDENCE",
+    "two_clean_avr_builds": "PASS",
+    "intel_hex_integrity": "PASS",
+    "actual_frontend_virtual_uart": "NOT_EXECUTED",
+    "physical_verification": "NOT_AUTHORIZED",
+    "runtime_stack_high_water": "NOT_MEASURED",
+    "legacy_nonthermal_safety_policy": "OPEN_REVIEW"
+  },
+  "baseline_independent_cases": {
+    "total": 36,
+    "failed": 25
+  },
+  "build": {
+    "flash_bytes": 47328,
+    "flash_capacity": 253952,
+    "global_sram_bytes": 3190,
+    "sram_capacity": 8192,
+    "static_unallocated_sram_bytes": 5002,
+    "hex_sha256": "f27b9954e9efaa3ae43a47e4ee17591fe208b1f4aa451ffc43713a23961fd236"
+  },
+  "crc_evidence": {
+    "frontend_sha256": "d63680c8575529c9774a25f368897e68f7e135486acf3cf49654269df36aec5e",
+    "crc_table_sha256": "04265e73941eab6a72b646fd8e3c782233e3065931a282f35018e405e9d8cf67",
+    "crc_table_address": "0x114790",
+    "crc_table_file_offset": "0x104790",
+    "algorithm": "CRC-8/MAXIM-DOW, payload only, init 0, xorout 0, reflected polynomial 0x8c",
+    "checks": {
+      "lossy_high_byte": 155,
+      "exact": 375
+    },
+    "distinct_exact_payloads": 79,
+    "commands": {
+      "P200": 12,
+      "P103": 235,
+      "P999": 16,
+      "P201": 1,
+      "P202": 2,
+      "P204": 37,
+      "P80": 9,
+      "P998": 218
+    }
+  },
+  "measurements": {
+    "real_valve_full_diagnostics": 276,
+    "diagnostic_sequence_gaps": 0,
+    "max_full_cycle_status_gap_ms": 1095,
+    "queued_retry_ack_ms": 1,
+    "queued_retry_acks": 3,
+    "next_executions": 1,
+    "valve_command_window_ms": 800
+  },
+  "github_actions": [
+    {
+      "run_id": 52933590400,
+      "job_id": 163882134175,
+      "status": "success",
+      "kind": "regression"
+    },
+    {
+      "run_id": 52933590379,
+      "job_id": 163882134178,
+      "status": "success",
+      "kind": "reproducible_build"
+    }
+  ],
+  "decision": {
+    "host_qualification": "PASS",
+    "offline_frontend_integration": "CONDITIONAL_GO",
+    "firmware_release": "NO_GO",
+    "physical_deployment": "NO_GO",
+    "hex_artifact_published": false,
+    "physical_access": false,
+    "merged_to_dev": false
+  }
+}
