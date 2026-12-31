@@ -1020,6 +1020,18 @@ static void rb018Defects(){
     check(valveState[VALVE_BOIL_IN]==VALVE_OPEN_ANGLE,
           "DEF-006 OPEN-CLOSE-OPEN leaves open cache");
     stop();
+    // Independent exploratory probe: manual valve command during a pending recipe route.
+    boot();advance(10000);
+    brewieStep[0]=0;currStep=0;brewing=true;brewiePause=false;brewieStepRequestFlag=false;
+    Brewie_BeginRoute();pendingMashPump=0;pendingBoilPump=120;pendingBoilTemperature=100;
+    setValve(VALVE_BOIL_IN,VALVE_OPEN);Brewie_ActivateRoute();advance(100);
+    check(valveRoutePending&&Valve_Movement_Busy(),"exploratory pending route precondition");
+    command("P115");
+    advance(3000);
+    check(!(b.speed>0 && valveState[VALVE_BOIL_IN]==VALVE_CLOSE_ANGLE),
+          "exploratory manual close must not activate obsolete recipe pump");
+    stop();
+
     std::cout<<"PASS RB-FW-018 all six independent defect regressions\n";
 #else
     std::cout<<"RB-FW-018 defect suite requires real-valve mode\n";
