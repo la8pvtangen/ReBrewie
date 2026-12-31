@@ -311,6 +311,9 @@ bool Brewie_Read() {
     if (count != (uint16_t)length + 4) continue;
     receiving = false;
     if (byteValue != '*') continue;
+    // Reject a bad check byte before touching command fields, retry cache, ACK
+    // or actuator logic. The original frontend retries an unacknowledged frame.
+    if ((uint8_t)brewieData[length+2] != RBCommandCheckByte(&brewieData[2],length)) continue;
     memset(brewieCommand, 0, sizeof(brewieCommand));
     uint8_t field = 0, start = 2;
     bool valid = true;

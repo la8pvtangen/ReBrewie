@@ -2,8 +2,8 @@
 // Every named case executes in a fresh process (fresh MCU static/RAM state).
 #include <cfloat>
 #include <limits>
-static std::string serialFrame(const std::string& p,uint8_t id=91,char checkByte='X'){
-    std::string f="$";f+=char(id);f+=char(p.size());f+=p;f+=checkByte;f+='*';return f;
+static std::string serialFrame(const std::string& p,uint8_t id=91,int checkByte=-1){
+    std::string f="$";f+=char(id);f+=char(p.size());f+=p;f+=char(checkByte<0?fixtureCheckByte(p):checkByte);f+='*';return f;
 }
 static void serialFeed(const std::string& bytes,bool paced=true){
     if(paced){for(unsigned char c:bytes){Serial.inject(c);Brewie_Read();}}
@@ -126,12 +126,36 @@ static void serialCase(const std::string& name){
         clockMs=0xFFFFFFF0u;serialFeed("$\x01");clockMs=95;Brewie_Read();
         const auto from=Serial.tx.size();serialFeed(serialFrame("P125",0));check(Serial.tx.size()==from+6,"receive timeout across millis wrap");
     }else if(name=="check-byte"){
-        // Characterization ONLY: algorithm is unavailable. Deliberately expose
-        // acceptance, rather than invent integrity or call this a passed gate.
-        const auto from=Serial.tx.size();serialFeed(serialFrame("P125",44,0));
-        serialFeed(serialFrame("P125",45,char(255)));
-        check(Serial.tx.size()==from+12,"unverified check bytes still ignored");
-        std::cout<<"BLOCKER check-byte algorithm unverified; corruption is not detected\n";
+        // Standard check and several observed exact frontend vectors. No recipe
+        // details from the private historical logs are stored in the repository.
+        for(const auto& v:std::vector<std::pair<std::string,unsigned>>{
+            {"123456789",0xa1},{"P999",0x35},{"P202",0x66},{"P998 0",0x06},{"P998 1",0x58},
+            {"P200",0xda},{"P201",0x84},{"P204",0xbb},{"P125",0x90},{"P127",0x2c}}){
+            check(RBCommandCheckByte(v.first.data(),v.first.size())==v.second,"production known vector "+v.first);
+            check(fixtureCheckByte(v.first)==v.second,"independent oracle known vector "+v.first);
+        }
+        // Verify all single-byte table indices against the independent oracle.
+        for(unsigned n=0;n<256;++n){std::string value(1,char(n));check(RBCommandCheckByte(value.data(),1)==fixtureCheckByte(value),"all byte indices agree");}
+        advance(10000);send(boil(0,300));accept(0);
+        const auto before=serialSnapshot();const auto from=Serial.tx.size();
+        // One valid byte and 255 invalid values; none may ACK or modify state.
+        unsigned rejected=0;
+        for(unsigned c=0;c<256;++c)if(c!=fixtureCheckByte("P127")){
+            serialFeed(serialFrame("P127",44,c));++rejected;
+            check(serialSnapshot()==before&&Serial.tx.size()==from,"bad stop checksum inert");
+        }
+        auto bad=serialFrame("P127",45);bad[6]='6';
+        serialFeed(bad);check(serialSnapshot()==before&&Serial.tx.size()==from,"payload mutation cannot start pump");
+        serialFeed(serialFrame("P127",44));
+        check(Serial.tx.size()==from+6&&!m.speed&&!b.speed&&!controller.boilTarget,"valid retry ACKed and stop executed");
+        // Binary check bytes that equal '$', '*' or zero are not frame delimiters.
+        for(unsigned marker:{0u,36u,42u}){
+            std::string payload;for(unsigned n=0;n<10000;++n){auto trial="P150 "+std::to_string(n);if(fixtureCheckByte(trial)==marker){payload=trial;break;}}
+            check(!payload.empty(),"found valid marker vector");
+            const auto tx=Serial.tx.size();serialFeed(serialFrame(payload,46));
+            check(Serial.tx.size()==tx+6,"marker checksum accepted at fixed frame offset");
+        }
+        std::cout<<"PASS CRC-8/MAXIM known vectors, all 256 table indices, "<<rejected<<" corrupt checks, mutation, valid retry and binary markers\n";
     }else if(name=="finite-valve"){
         valveAckDelay();check(!Serial.dropped,"single short command fits finite ring");
     }else if(name=="finite-valve-overflow"){

@@ -23,7 +23,34 @@ int main(int argc,char** argv){
     check(argc==3,"case and offset");
     std::string mode=argv[1];unsigned offset=std::stoul(argv[2]);
     boot();advance(10000);
-    if(mode=="sparge-natural"||mode=="sparge-boil-fault"||mode=="sparge-mash-fault"){
+    if(mode=="manual-resume"||mode=="manual-next"){
+        auto r=boil(0,300);send(r);accept(0);send(boil(1,300));
+        command("P127");sustain("manual interruption holds buffered successor",3000);
+        check(manualRouteHold&&currStep==0&&newStep,"explicit handoff required");
+        if(mode=="manual-resume"){
+            command("P202");accept(0);inBoil();
+        }else{
+            command("P204");accept(1);inBoil();
+        }
+        check(!manualRouteHold,"explicit command releases manual hold");
+    }else if(mode=="cool-pending"){
+        send(boil(0,300));accept(0);
+        auto r=recipe(1,10,300);route(r,0,120,0,1,0,1);
+        r[STEP_COOL_VALVE]=1;r[STEP_BOIL_TEMP]=200;
+        send(r);command("P204");
+        for(unsigned t=0;t<2000&&!valveRoutePending;t+=5)advance(5);
+        check(valveRoutePending&&Valve_Movement_Busy(),"cooling route pending");
+        while(valveRoutePending){
+            check(!controller.cooling&&!controller.boilTarget&&!m.speed&&!b.speed&&!gpio[INLET_2],"no cooling/heating or pump until route completes");
+            advance(5);
+        }
+        accept(1);
+        check(controller.cooling&&controller.boilTarget==20&&b.speed==120&&valveState[VALVE_COOL]==VALVE_OPEN_ANGLE,"cooling activates on completed route");
+    }else if(mode=="invalid-valve"||mode=="invalid-angle"){
+        rbActualSetValve(mode=="invalid-valve"?10:VALVE_BOIL_IN,mode=="invalid-valve"?1:254);
+        check(valveFaultLatch,"invalid target triggers existing interlock");
+        sustain("invalid valve command");
+    }else if(mode=="sparge-natural"||mode=="sparge-boil-fault"||mode=="sparge-mash-fault"){
         send(sparge(0,300));accept(0);
         auto state=[&](){for(auto i=events.rbegin();i!=events.rend();++i)if(i->id==RB_SPARGE_STATE)return unsigned(i->b);return 0u;};
         const unsigned target=mode=="sparge-mash-fault"?3:mode=="sparge-boil-fault"?5:7;

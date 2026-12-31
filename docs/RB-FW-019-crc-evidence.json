@@ -1,0 +1,22 @@
+{
+  "frontend_sha256": "d63680c8575529c9774a25f368897e68f7e135486acf3cf49654269df36aec5e",
+  "crc_table_sha256": "04265e73941eab6a72b646fd8e3c782233e3065931a282f35018e405e9d8cf67",
+  "crc_table_address": "0x114790",
+  "crc_table_file_offset": "0x104790",
+  "algorithm": "CRC-8/MAXIM-DOW, payload only, init 0, xorout 0, reflected polynomial 0x8c",
+  "checks": {
+    "lossy_high_byte": 155,
+    "exact": 375
+  },
+  "distinct_exact_payloads": 79,
+  "commands": {
+    "P200": 12,
+    "P103": 235,
+    "P999": 16,
+    "P201": 1,
+    "P202": 2,
+    "P204": 37,
+    "P80": 9,
+    "P998": 218
+  }
+}

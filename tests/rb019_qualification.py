@@ -72,7 +72,7 @@ extern MockSPI SPI;
                     "-o",str(exe)],check=True)
 
     cases=[(name,str(t)) for name in ("pause","thermal","next","pump-stop","manual-close","inlet-pending","manual-start") for t in (0,100,650,790)]
-    cases += [(name,"0") for name in ("active-close","active-stop","buffered-stop","reset-close","queue","queue-edge","power-off","power-off-fault","sparge-natural","sparge-boil-fault","sparge-mash-fault","fill-closure","valve-fault","stop-with-fault","fault-idle")]
+    cases += [(name,"0") for name in ("active-close","active-stop","buffered-stop","reset-close","queue","queue-edge","power-off","power-off-fault","sparge-natural","sparge-boil-fault","sparge-mash-fault","fill-closure","valve-fault","stop-with-fault","fault-idle","manual-resume","manual-next","cool-pending","invalid-valve","invalid-angle")]
     failed=[]
     for name,timing in cases:
         if args.case and name not in args.case:continue

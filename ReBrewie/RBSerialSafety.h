@@ -8,7 +8,19 @@
 #include <math.h>
 #include <float.h>
 
-// Stack-only helpers; no heap, actuator access, protocol checksum assumption,
+// Payload-only CRC-8/MAXIM-DOW, independently matched to the user-provided
+// BrewieApplication crcTable symbol and archived frontend frames. No lookup
+// table in SRAM. The 8-bit packet ID and length are not checksum-protected.
+static inline uint8_t RBCommandCheckByte(const char* payload, uint8_t length) {
+  uint8_t crc=0;
+  for(uint8_t i=0;i<length;++i) {
+    crc ^= (uint8_t)payload[i];
+    for(uint8_t bit=0;bit<8;++bit) crc=(crc&1U)?(uint8_t)((crc>>1)^0x8CU):(uint8_t)(crc>>1);
+  }
+  return crc;
+}
+
+// Stack-only helpers; no heap, actuator access,
 // or physical fault threshold. Wire fields retain their legacy order/format.
 class RBStatusBuilder {
   char* bytes;

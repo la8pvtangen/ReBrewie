@@ -352,12 +352,21 @@ static size_t indexEvent(RBEvent e,uint16_t a,size_t from){
     for(size_t i=from;i<events.size();i++)if(events[i].id==e && events[i].a==a)return i;
     return events.size();
 }
+// Independent sender oracle: use the unreversed 0x31 polynomial, reverse
+// input/output bits; do not call the production reflected CRC implementation.
+static uint8_t reverseBits(uint8_t x) {
+    uint8_t y=0;for(unsigned i=0;i<8;++i){y=(y<<1)|(x&1);x>>=1;}return y;
+}
+static uint8_t fixtureCheckByte(const std::string& data) {
+    uint8_t c=0;
+    for(unsigned char x:data){c^=reverseBits(x);for(unsigned n=0;n<8;++n)c=(c&0x80)?uint8_t((c<<1)^0x31):uint8_t(c<<1);}
+    return reverseBits(c);
+}
 static int packetId=65;
 static void commandWithId(const std::string& payload, uint8_t id){
     check(payload.size()<100,"payload size for this test");
-    // Match historical frame layout. MCU reader does not verify its check byte;
-    // this fixture uses a placeholder, not a CRC/transport validation.
-    std::string frame="$";frame+=char(id);frame+=char(payload.size());frame+=payload;frame+="X*";
+    // Historical frame layout with independent payload CRC oracle.
+    std::string frame="$";frame+=char(id);frame+=char(payload.size());frame+=payload;frame+=char(fixtureCheckByte(payload));frame+="*";
     const std::string expected=std::string("$\x01",2)+frame[1]+"*\r\n";
     const auto offset=Serial.tx.size();
     for(unsigned char c:frame)Serial.inject(c);
@@ -692,7 +701,7 @@ static void valveAckDelay(){
     // valve setup. Model queued RX bytes, not real UART FIFO capacity.
     std::string payload="P125";
     queuedDuringValve="$";queuedDuringValve+=char(120);queuedDuringValve+=char(payload.size());
-    queuedDuringValve+=payload;queuedDuringValve+="X*";
+    queuedDuringValve+=payload;queuedDuringValve+=char(fixtureCheckByte(payload));queuedDuringValve+="*";
     awaitedAck=std::string("$\x01",2)+char(120)+"*\r\n";
     // analogRead arms arrival 10 ms into the first actual valve movement.
     send(r);accept(0,150000,false);
@@ -954,7 +963,7 @@ static void retryQueued(){
     boot();auto r=recipe(0,6,30);route(r,0,0,1,1,1,1);
     const uint8_t id=120;const std::string text="P204";
     queuedDuringValve="$";queuedDuringValve+=char(id);queuedDuringValve+=char(text.size());
-    queuedDuringValve+=text;queuedDuringValve+="X*";
+    queuedDuringValve+=text;queuedDuringValve+=char(fixtureCheckByte(text));queuedDuringValve+="*";
     awaitedAck=std::string("$\x01",2)+char(id)+"*\r\n";
     queueCopies=3;
     const auto from=events.size();
@@ -1107,4 +1116,5 @@ int main(int argc,char** argv){
         std::ofstream out(path,std::ios::binary);out.write(Serial.tx.data(),Serial.tx.size());
         check(bool(out),"write local synthetic trace");
     }
+    return 0;
 }

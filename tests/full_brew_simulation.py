@@ -76,7 +76,7 @@ extern MockSPI SPI;
         output=Path(os.environ.get('RB_SERIAL_RESULTS','.dev/serial-qualification'))
         output.mkdir(parents=True,exist_ok=True)
         results=[]
-        blockers = {'check-byte'}
+        blockers = set()  # RB-FW-019: independently verified payload CRC; enforce rejection
         for name in cases:
             result=subprocess.run([str(exe),'serial',name],text=True,stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
             (output/(name+'.log')).write_text(result.stdout)
