@@ -1009,12 +1009,13 @@ static void rb018Defects(){
     advance(9000);
     check(!valveFaultLatch&&!Valve_Queue_Overflow(),
           "DEF-005 queue pressure is coalesced without silent cancellation");
+    for(uint8_t i=0;i<10;i++) check(valveState[i]==((i%2)?VALVE_OPEN_ANGLE:VALVE_CLOSE_ANGLE), "DEF-005 every final valve target retained");
     stop();
 
     boot();advance(10000);
-    setValve(VALVE_BOIL_IN,VALVE_OPEN);advance(800);
-    setValve(VALVE_BOIL_IN,VALVE_CLOSE);advance(800);
-    setValve(VALVE_BOIL_IN,VALVE_OPEN);advance(800);
+    setValve(VALVE_BOIL_IN,VALVE_OPEN);advance(100);
+    setValve(VALVE_BOIL_IN,VALVE_CLOSE);
+    setValve(VALVE_BOIL_IN,VALVE_OPEN);advance(2500);
     check(valveState[VALVE_BOIL_IN]==VALVE_OPEN_ANGLE,
           "DEF-006 OPEN-CLOSE-OPEN leaves open cache");
     stop();
