@@ -967,39 +967,40 @@ static void rb018Defects(){
     boot();advance(10000);
     brewieStep[0]=0;currStep=0;brewing=true;brewiePause=false;brewieStepRequestFlag=false;
     Brewie_BeginRoute();
-    pendingMashPump=0;pendingBoilPump=120;pendingBoilTemperature=100;
+    pendingMashPump=0;pendingBoilPump=120;pendingBoilTemperature=100;pendingWaterInlet=1;pendingWater=0;
     setValve(VALVE_BOIL_IN,VALVE_OPEN);
-    Brewie_ActivateRoute();
+    Brewie_ActivateRoute();advance(100);check(Valve_Movement_Busy() && valveRoutePending,"active movement before cancellation");
     check(valveRoutePending,"DEF-001 pending route exists");
-    command("P201");advance(1000);
+    command("P201");
     check(!valveRoutePending&&!m.speed&&!b.speed&&!controller.boilTarget&&!gpio[INLET_1],
           "DEF-001 pause cancels pending route and outputs");
+    for(int i=0;i<100;i++){advance(100);check(!valveRoutePending&&!m.speed&&!b.speed&&!gpio[INLET_1]&&!gpio[INLET_2],"sustained cancellation");}
     stop();
 
     boot();advance(10000);
     brewieStep[0]=0;currStep=0;brewing=true;brewiePause=false;brewieStepRequestFlag=false;
-    Brewie_BeginRoute();pendingMashPump=0;pendingBoilPump=120;pendingBoilTemperature=100;
-    setValve(VALVE_BOIL_IN,VALVE_OPEN);Brewie_ActivateRoute();
+    Brewie_BeginRoute();pendingMashPump=0;pendingBoilPump=120;pendingBoilTemperature=100;pendingWaterInlet=1;pendingWater=0;
+    setValve(VALVE_BOIL_IN,VALVE_OPEN);Brewie_ActivateRoute();advance(100);check(Valve_Movement_Busy() && valveRoutePending,"active movement before cancellation");
     thermalFaultLatch=2;pendingThermalFaults=2;
-    advance(1000);
+    advance(1);
     check(!valveRoutePending&&!m.speed&&!b.speed&&!controller.boilTarget&&!gpio[INLET_1],
           "DEF-002 thermal fault inhibits pending route");
     stop();
 
     boot();advance(10000);
     brewieStep[0]=0;currStep=0;brewing=true;brewiePause=false;brewieStepRequestFlag=false;
-    Brewie_BeginRoute();pendingMashPump=0;pendingBoilPump=120;pendingBoilTemperature=100;
-    setValve(VALVE_BOIL_IN,VALVE_OPEN);Brewie_ActivateRoute();
-    command("P204");advance(1000);
+    Brewie_BeginRoute();pendingMashPump=0;pendingBoilPump=120;pendingBoilTemperature=100;pendingWaterInlet=1;pendingWater=0;
+    setValve(VALVE_BOIL_IN,VALVE_OPEN);Brewie_ActivateRoute();advance(100);check(Valve_Movement_Busy() && valveRoutePending,"active movement before cancellation");
+    command("P204");
     check(!valveRoutePending&&!m.speed&&!b.speed&&currStep==0,
           "DEF-003 Next Step cancels pending route");
     stop();
 
     boot();advance(10000);
     brewieStep[0]=0;currStep=0;brewing=true;brewiePause=false;brewieStepRequestFlag=false;
-    Brewie_BeginRoute();pendingMashPump=0;pendingBoilPump=120;pendingBoilTemperature=100;
-    setValve(VALVE_BOIL_IN,VALVE_OPEN);Brewie_ActivateRoute();
-    command("P127");advance(1000);
+    Brewie_BeginRoute();pendingMashPump=0;pendingBoilPump=120;pendingBoilTemperature=100;pendingWaterInlet=1;pendingWater=0;
+    setValve(VALVE_BOIL_IN,VALVE_OPEN);Brewie_ActivateRoute();advance(100);check(Valve_Movement_Busy() && valveRoutePending,"active movement before cancellation");
+    command("P127");
     check(!valveRoutePending&&!b.speed,
           "DEF-004 P127 invalidates pending route");
     stop();
