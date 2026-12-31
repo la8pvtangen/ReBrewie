@@ -1,0 +1,36 @@
+name: RB-FW-020 ARM runtime
+on:
+  push:
+    branches: [rabalder/fw020-integration]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  runtime:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Install host tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y qemu-user-static debootstrap xvfb socat
+      - name: Provision isolated Debian ARMHF root
+        run: |
+          set -euxo pipefail
+          ROOT="$RUNNER_TEMP/armhf"
+          sudo debootstrap --foreign --arch=armhf bookworm "$ROOT" https://deb.debian.org/debian
+          sudo cp /usr/bin/qemu-arm-static "$ROOT/usr/bin/"
+          sudo chroot "$ROOT" /usr/bin/qemu-arm-static /bin/sh /debootstrap/debootstrap --second-stage
+          sudo chroot "$ROOT" /usr/bin/qemu-arm-static /usr/bin/apt-get update
+          sudo chroot "$ROOT" /usr/bin/qemu-arm-static /usr/bin/apt-get install -y --no-install-recommends libqt5core5a libqt5gui5 libqt5widgets5 libqt5network5 libqt5serialport5 libqt5sql5 libqt5sql5-sqlite libqt5qml5 libqt5quick5 libqt5dbus5 libqt5xml5
+      - name: Verify ARM execution and runtime inventory
+        run: |
+          set -euxo pipefail
+          ROOT="$RUNNER_TEMP/armhf"
+          qemu-arm-static --version
+          file "$ROOT/bin/dash"
+          sudo chroot "$ROOT" /usr/bin/qemu-arm-static /usr/bin/dpkg --print-architecture
+          sudo chroot "$ROOT" /usr/bin/qemu-arm-static /usr/bin/dpkg-query -W 'libqt5*'
+          xvfb-run -a /bin/true
+          socat -V
+          echo "Runtime provisioning only; original frontend and MCU integration not tested."
