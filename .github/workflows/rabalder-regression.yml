@@ -1,7 +1,7 @@
 name: Rabalder offline regression
 on:
   push:
-    branches: [rabalder/dev]
+    branches: [rabalder/dev, rabalder/fw019-qualification]
   workflow_dispatch:
 permissions:
   contents: read
