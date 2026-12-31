@@ -123,7 +123,7 @@ void Pump::Pump_Speed_Control(float current) {
         _pumpCount = 0;
         break;
       case 2: // Pump again to remove every drop of water
-        if (_pumpCount++ > 4) {
+        if (_pumpCount++ > 4 && !Valve_Movement_Busy()) {
           _pumpSpeedRestart = 150;
           _setPumpSpeed();
           _pumpState++;

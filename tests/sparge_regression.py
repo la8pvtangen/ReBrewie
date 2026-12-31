@@ -22,6 +22,7 @@ uint8_t spargePumpSpeed=100;
 struct Pump {
  int speed=0; uint16_t flow=0; int calibrations=0; float total=0;
  void pumpFlowReset(){flow=0;}
+ bool isRunning(){return speed!=0;}
  void setPumpSpeed(int v){speed=v;}
  uint16_t pumpFlow(){return flow;}
  float flowTotal(){return total;}

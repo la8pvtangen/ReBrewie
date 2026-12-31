@@ -1,0 +1,50 @@
+name: RB-FW-019 clean AVR build qualification
+on:
+  push:
+    branches: [rabalder/fw019-qualification]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  reproducible:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: arduino/setup-arduino-cli@v2.0.0
+        with:
+          version: "1.2.2"
+      - name: Install original pinned toolchain
+        run: |
+          arduino-cli core update-index
+          arduino-cli core install arduino:avr@1.8.6
+          arduino-cli lib update-index
+          arduino-cli lib install "OneWire@2.3.8" "DallasTemperature@3.9.0"
+      - name: Compile twice from clean separate build directories (no upload)
+        run: |
+          set -euo pipefail
+          git merge-base --is-ancestor eea949f6c73f2ffba4e056b86cfd1728909ca0ab HEAD
+          grep -F '#include "B20Plus.h"' ReBrewie/ReBrewie.ino
+          for n in 1 2; do
+            arduino-cli compile --clean --fqbn arduino:avr:mega:cpu=atmega2560 --build-property "compiler.cpp.extra_flags=-DRB_BUILD_ID=0x${GITHUB_SHA:0:8}UL" --build-path "$RUNNER_TEMP/rb019-build-$n" --output-dir "$RUNNER_TEMP/rb019-out-$n" ReBrewie
+          done
+          cmp "$RUNNER_TEMP/rb019-out-1/ReBrewie.ino.hex" "$RUNNER_TEMP/rb019-out-2/ReBrewie.ino.hex"
+          sha256sum "$RUNNER_TEMP"/rb019-out-*/ReBrewie.ino.hex
+          python3 - "$RUNNER_TEMP/rb019-out-1/ReBrewie.ino.hex" <<'PY'
+          import sys
+          from pathlib import Path
+          rows = Path(sys.argv[1]).read_text().splitlines()
+          assert rows and rows[-1] == ":00000001FF"
+          for row in rows:
+              assert row.startswith(":")
+              raw = bytes.fromhex(row[1:])
+              assert len(raw) == raw[0] + 5 and sum(raw) % 256 == 0
+          print("PASS identical clean HEX builds and Intel HEX integrity; no firmware artifact published")
+          PY
+          git rev-parse HEAD
+          arduino-cli version
+          arduino-cli core list
+          arduino-cli lib list

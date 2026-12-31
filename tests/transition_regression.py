@@ -12,7 +12,8 @@ uint16_t valveFaultLatch=0;
 bool brewieStepRequestFlag=false,lastStep=false,requestNextStep=false,stepActive=true,brewieWaterFill=false,spargeOverride=true;
 uint8_t thermalFaultLatch=0;
 bool spargeFlowFault=false;
-bool valveRoutePending=false;
+bool valveRoutePending=false,manualRouteHold=false;
+bool Valve_Movement_Busy(){return false;}
 uint16_t routeIdentity=0;
 bool brewing=true,newStep=false,brewiePause=false,waterOverride=false;
 int currStep=0;

@@ -30,6 +30,7 @@ uint8_t echoCount = 0;
 
 // Flags and indicators
 bool powerOn = false;
+bool powerOffPending = false;
 bool calibrationSent = false;
 bool newStep = false;
 bool newCommand = false;
@@ -54,6 +55,8 @@ bool requestNextStep = false;
 uint8_t stepChangeState = 0;
 uint32_t stepChangeTime = 0;
 bool valveRoutePending = false;
+// Manual interruption holds automatic successor acceptance until explicit Start/Continue/Next.
+bool manualRouteHold = false;
 uint16_t routeIdentity = 0;
 uint8_t routeOwner = RB_OWNER_NONE;
 uint32_t pendingRouteEpoch = 0;
@@ -146,9 +149,12 @@ void setup() {
   Initialize_2560();
 }
 
+void Finish_Power_Off();
+
 void loop() {
-  Valve_Process();
-  if (powerOn) {
+  if (powerOn) Valve_Process();
+  if (powerOffPending && (!Valve_Movement_Busy() || valveFaultLatch)) Finish_Power_Off();
+  if (powerOn && !powerOffPending) {
     Process_Sensors();
     brewie->Temperature_Control();
     Check_Qualified_Thermal_Faults();
@@ -169,7 +175,7 @@ void loop() {
       Fast_Water_Readings();
     }
   } else {
-    if (digitalRead(POWER_BUTTON) == HIGH) {
+    if (!powerOffPending && digitalRead(POWER_BUTTON) == HIGH) {
       Power_On();
     }
     Brewie_Read();
@@ -193,18 +199,12 @@ void Brewie_CancelRoute(uint8_t reason) {
   stepActive=false;
   routeOwner=RB_OWNER_NONE;
   Valve_Cancel();
-  if (reason != RB_CANCEL_REPLACE) {
-    if (mashPump) mashPump->setPumpSpeed(0);
-    if (boilPump) boilPump->setPumpSpeed(0);
-    digitalWrite(INLET_1,LOW);digitalWrite(INLET_2,LOW);
-  }
-  if (reason==RB_CANCEL_VALVE || reason==RB_CANCEL_THERMAL ||
-      reason==RB_CANCEL_PAUSE || reason==RB_CANCEL_RESET ||
-      reason==RB_CANCEL_CLOSE || reason==RB_CANCEL_STOP ||
-      reason==RB_CANCEL_POWER || reason==RB_CANCEL_OVERFLOW ||
-      reason==RB_CANCEL_NEXT) {
-    if (brewie) brewie->StopOutputsForValveFault();
-  }
+  // Every invalidated route, including a replacement, releases dependent outputs.
+  if (mashPump) mashPump->setPumpSpeed(0);
+  if (boilPump) boilPump->setPumpSpeed(0);
+  digitalWrite(INLET_1,LOW);digitalWrite(INLET_2,LOW);
+  if (brewie) brewie->StopOutputsForValveFault();
+  if (reason == RB_CANCEL_MANUAL && brewing) manualRouteHold = true;
 }
 
 void Brewie_BeginRoute() {
@@ -215,15 +215,12 @@ void Brewie_BeginRoute() {
   pendingRouteStep=(int8_t)brewieStep[0];
   valveRoutePending=true;
   RBLog(RB_ROUTE_BEGIN,routeIdentity,routeOwner,(uint16_t)pendingRouteStep,(uint16_t)pendingRouteEpoch);
-  uint8_t pumpOutMode=0;
-  if(brewieStep[STEP_PRIMARY]==4 && brewieStep[STEP_MASH_PUMP]>0)pumpOutMode=1;
-  else if(brewieStep[STEP_PRIMARY]==5 && brewieStep[STEP_BOIL_PUMP]>0)pumpOutMode=2;
-  RBLog(RB_PUMP_MODE,pumpOutMode,brewieStep[STEP_MASH_PUMP],brewieStep[STEP_BOIL_PUMP]);
+
 }
 
 void Brewie_ActivateRoute() {
   if (!valveRoutePending) return;
-  if (!powerOn || !brewing || brewiePause || thermalFaultLatch || valveFaultLatch || spargeFlowFault ||
+  if (!powerOn || !brewing || brewiePause || manualRouteHold || thermalFaultLatch || valveFaultLatch || spargeFlowFault ||
       routeOwner!=RB_OWNER_RECIPE || pendingRouteEpoch!=Valve_Epoch() || pendingRouteStep!=currStep) {
     RBLog(RB_ROUTE_INHIBIT,routeIdentity,routeOwner,RB_CANCEL_STALE);
     Brewie_CancelRoute(RB_CANCEL_STALE);
@@ -235,6 +232,8 @@ void Brewie_ActivateRoute() {
   if (pendingPumpOutMode==1) mashPump->setPumpOut();
   else if (pendingPumpOutMode==2) boilPump->setPumpOut();
   if ((pendingSecondary==4 || pendingWater==0) && pendingWaterInlet==1) digitalWrite(INLET_1,HIGH);
+  if (brewieStep[STEP_PRIMARY]==10) brewie->SetCooling();
+  else brewie->SetHeating();
   brewie->setTemperatures(pendingMashTemperature,pendingBoilTemperature);
   spargeOverride=pendingSpargeOverride;brewieWaterFill=pendingWaterFill;
   stepActive=true;
@@ -423,7 +422,7 @@ void Brewie_Status_Write() {
 }
 
 void Brewie_Command_Decode() {
-  if (!RBValidateCommand(&brewieData[2])) return;
+  if (!RBValidateCommand(&brewieData[2]) || powerOffPending) return;
   static uint8_t hopTanksOpen = 0;
   const size_t echoPayloadLength = strlen(&brewieData[2]);
   const size_t echoRequired = (size_t)echoCount + (echoCount ? 1U : 0U) + echoPayloadLength;
@@ -448,12 +447,22 @@ void Brewie_Command_Decode() {
         RBLog(RB_THERMAL_BLOCK, thermalFaultLatch, 100 + commandNum);
         return;
       }
-      // Manual liquid-routing changes invalidate pending recipe output requests.
-      // Hop valves are independent of liquid routing.
-      if (valveRoutePending && ((commandNum >= 12 && commandNum <= 15) ||
-                               (commandNum >= 30 && commandNum <= 37))) {
+      // A manual liquid route or pump stop supersedes automatic ownership.
+      // Manual starts must never release a cancelled/incomplete recipe path.
+      const bool recipeOwned = valveRoutePending || routeOwner!=RB_OWNER_NONE || stepActive ||
+                               spargeOverride || brewieWaterFill;
+      const bool liquidValve = (commandNum>=12 && commandNum<=15) ||
+                               (commandNum>=30 && commandNum<=37);
+      if (liquidValve && (recipeOwned || mashPump->isRunning() || boilPump->isRunning())) {
         Brewie_CancelRoute(RB_CANCEL_MANUAL);
       }
+      if ((commandNum==24 || commandNum==26 || commandNum==10 ||
+           commandNum==28 || commandNum==50 || commandNum==51) &&
+          (recipeOwned || manualRouteHold || Valve_Movement_Busy())) {
+        if (recipeOwned) Brewie_CancelRoute(RB_CANCEL_MANUAL);
+        return;
+      }
+      if (commandNum==11 && recipeOwned) Brewie_CancelRoute(RB_CANCEL_MANUAL);
       if (commandNum == 3) {
         Brewie_Step();
       } else if (commandNum == 10) {
@@ -464,7 +473,7 @@ void Brewie_Command_Decode() {
         if (valveRoutePending) Brewie_CancelRoute(RB_CANCEL_MANUAL);
         if (!Valve_Movement_Busy()) mashPump->setPumpSpeed(255);
       } else if (commandNum == 25) {
-        if (valveRoutePending) Brewie_CancelRoute(RB_CANCEL_MANUAL);
+        if (recipeOwned) Brewie_CancelRoute(RB_CANCEL_MANUAL);
         mashPump->setPumpSpeed(0);
       } else if (commandNum == 26) {
         if (valveRoutePending) Brewie_CancelRoute(RB_CANCEL_MANUAL);
@@ -546,6 +555,7 @@ void Brewie_Command_Decode() {
         } else {
         //statusTime = millis();
         totalTime = 0;
+        manualRouteHold = false;
         brewing = true;
         acMeasure = 0;
         brewieStepRequestFlag = true;
@@ -553,7 +563,7 @@ void Brewie_Command_Decode() {
         digitalWrite(POWER_FAN, HIGH);
         brewie->Start();
         EnableNotifications(true);
-        RBLog(RB_IDENTITY, 18, mcuVersion, (RB_BUILD_ID >> 16), RB_BUILD_ID & 0xFFFF);
+        RBLog(RB_IDENTITY, 19, mcuVersion, (RB_BUILD_ID >> 16), RB_BUILD_ID & 0xFFFF);
         RBLog(RB_START, 1, 0);
         }
       } else if (commandNum == 1) {     // Pause
@@ -566,6 +576,7 @@ void Brewie_Command_Decode() {
           if (!valveFaultLatch) Brewie_Pause();
           RBLog(RB_RESUME, 0, 1);
         } else {
+        manualRouteHold = false;
         brewing = true;
         brewiePause = false;
         if (safetyShutdown || errorNotification) {
@@ -601,6 +612,7 @@ void Brewie_Command_Decode() {
             RBLog(RB_TRANSFER_STOP, 4);
           }
           Brewie_CancelRoute(RB_CANCEL_NEXT);
+          manualRouteHold = false;
           RBLog(RB_TRANSITION,1,(uint16_t)currStep);
           requestNextStep = true;
           stepActive = false;
@@ -643,8 +655,7 @@ void Brewie_Command_Decode() {
       if (commandNum == 98) {
         if (currStep != -1) {
           if (brewieCommand[0][0] == 0) {
-            brewiePause = true; 
-            Close_All_Valves();
+            Brewie_Pause();
             hopTanksOpen = 0;
           } 
         } 
@@ -658,8 +669,8 @@ void Brewie_Command_Decode() {
         if (brewieCommand[0][0] == 1) {
           Power_Off();
         } else {
-          Close_All_Valves();
           Brewie_Reset();
+          Close_All_Valves();
           EnableNotifications(false);
           hopTanksOpen = 0;
         }
@@ -700,8 +711,8 @@ void Brewie_Step() {
 }
 
 void Step_Change() {
-  if (brewing && !spargeFlowFault && !thermalFaultLatch && !valveFaultLatch) {
-    if (!stepActive && !valveRoutePending && newStep) {
+  if (brewing && !manualRouteHold && !spargeFlowFault && !thermalFaultLatch && !valveFaultLatch) {
+    if (!stepActive && !valveRoutePending && !Valve_Movement_Busy() && newStep) {
       if (brewieStepBuffer[0] >= 0) {
         for (uint8_t go = 0; go < 22; go++) {
           brewieStep[go] = brewieStepBuffer[go];
@@ -760,7 +771,7 @@ void Process_Step() {
   float mashSetTemp = (float)brewieStep[STEP_MASH_TEMP]/10.0;
   float boilSetTemp = (float)brewieStep[STEP_BOIL_TEMP]/10.0;
   
-  brewie->SetHeating();
+  // Heating/cooling is selected only at completed route activation.
 
   digitalWrite(INLET_1, LOW);
   digitalWrite(INLET_2, LOW);
@@ -803,8 +814,7 @@ void Process_Step() {
     case 9: // Might not exist
       break;
     case 10: // Cool Step/Unclogging step
-      brewie->SetCooling();
-      break;
+      break; // cooling is selected when the route completes
     default: 
       break;
   }
@@ -890,6 +900,7 @@ void Process_Step() {
   pendingMashPump = effective_STEP_MASH_PUMP;
   pendingBoilPump = effective_STEP_BOIL_PUMP;
   pendingPumpOutMode = pumpOutMode;
+  RBLog(RB_PUMP_MODE,pumpOutMode,effective_STEP_MASH_PUMP,effective_STEP_BOIL_PUMP);
   pendingMashTemperature = mashSetTemp;
   pendingBoilTemperature = boilSetTemp;
   pendingSecondary = brewieStep[STEP_SECONDARY];
@@ -1267,6 +1278,8 @@ void Run_Sparge() {
       case 2:
         if (spargeNull < (uint16_t)(22*toLiter)) {
           // Run mash pump to boil side
+          if (mashPump->isRunning()) mashPump->setPumpSpeed(0);
+          if (boilPump->isRunning()) boilPump->setPumpSpeed(0);
           setValve(VALVE_BOIL_RET, VALVE_CLOSE);
           setValve(VALVE_MASH_IN, VALVE_CLOSE);
           setValve(VALVE_MASH_RET, VALVE_OPEN);
@@ -1416,6 +1429,7 @@ void Run_Sparge() {
 void Fill_Boil_Tank() {
   static uint8_t fillStep = 0;
   static uint8_t fillAttempts = 0;
+  static uint8_t fillAfterClose = 0;
   static float initialMass = 0;
   static float initialTemp = 0;
   static float fillTarget = 0;
@@ -1535,33 +1549,35 @@ void Fill_Boil_Tank() {
         // Heat affects the accuracy, so run pump to acclimate
         //if (((millis() - waterTime) > 45000) && (massTemp < (waterInletTemp + 30)) || (millis() - waterTime) > 180000) {
         if (((millis() - waterTime) > 45000) && (massTempInC < (waterInletTemp + 2.0)) || (millis() - waterTime) > 180000) {
-          if(boilPump->pumpIsDry()) {
-            fillStep = 14;
-          } else {
-            fillStep++;
-          }
+          fillAfterClose = boilPump->pumpIsDry() ? 14 : 8;
           boilPump->setPumpSpeed(0);
           setValve(VALVE_BOIL_RET, VALVE_CLOSE);
           setValve(VALVE_BOIL_IN, VALVE_CLOSE);
-          if (valveFaultLatch || Valve_Movement_Busy()) return;
-          waterTime = millis();
-          fillTarget = ((float)brewieStep[STEP_WATER]/10.0);
+          if (valveFaultLatch) return;
+          fillStep = 15;
+          break;
         }
         if (millis() - temperatureTime > 20000) {
           temperatureTime = millis();
           if (massTempInC > (massTempPrevious - 0.25)) {
-            // Reached steady state
             waterInletTemp = massTempInC;
           }
           massTempPrevious = massTempInC;
         }
         if(boilPump->pumpIsDry()) {
-          fillStep = 2;
+          fillAfterClose = 2;
           boilPump->setPumpSpeed(0);
           setValve(VALVE_BOIL_RET, VALVE_CLOSE);
           setValve(VALVE_BOIL_IN, VALVE_CLOSE);
-          if (valveFaultLatch || Valve_Movement_Busy()) return;
+          if (valveFaultLatch) return;
+          fillStep = 15;
         }
+        break;
+      case 15: // Wait for closure before advancing the fill state or timing.
+        if (valveFaultLatch || Valve_Movement_Busy()) return;
+        waterTime = millis();
+        if (fillAfterClose == 8) fillTarget = ((float)brewieStep[STEP_WATER]/10.0);
+        fillStep = fillAfterClose;
         break;
       case 8:
         // Passed all steps so far...
@@ -1588,7 +1604,7 @@ void Fill_Boil_Tank() {
           fillStep++;
         }
         if (millis() - waterTime > (waterTimeout/4)) {
-          fillStep++;
+          fillStep = 10;
         }
         break;
       case 10:  
@@ -1883,13 +1899,13 @@ void Brewie_Status() {
 
     // Increment/Decrement times
     if (currStep > -1) {
-      if (!brewiePause) {
+      if (!brewiePause && !manualRouteHold && !valveRoutePending) {
         totalTime += extraTime;
         stepTime += extraTime;
         if (leftTime >= extraTime) {
           leftTime -= extraTime;
         }
-      } else if (!pendingThermalFaults && !pendingValveFaults) {
+      } else if (brewiePause && !pendingThermalFaults && !pendingValveFaults) {
         currStep = -2;
       }
     }
@@ -1923,7 +1939,8 @@ void Brewie_Status() {
     }
 
     // Water Inlet functionality - Prevent Overflows
-    if (brewing && !valveFaultLatch) {
+    if (powerOn && brewing && stepActive && !valveRoutePending && !manualRouteHold &&
+        !brewiePause && !thermalFaultLatch && !valveFaultLatch && !spargeFlowFault) {
       if (brewieStep[STEP_SECONDARY] == 4) {
         if (massSensor/toLiter > 10.0) {
           digitalWrite(INLET_1, LOW);
@@ -2105,7 +2122,7 @@ void Initialize_2560() {
   digitalWrite(DRAIN_LIGHT, LOW);
   
   Serial.begin(115200);
-  RBLog(RB_IDENTITY, 18, mcuVersion, (RB_BUILD_ID >> 16), RB_BUILD_ID & 0xFFFF);
+  RBLog(RB_IDENTITY, 19, mcuVersion, (RB_BUILD_ID >> 16), RB_BUILD_ID & 0xFFFF);
   DDRE |= 0x02;
   PORTE &= ~0x02;
 
@@ -2161,6 +2178,7 @@ void Brewie_Reset() {
   const uint8_t rbHadThermalFault = thermalFaultLatch;
   Brewie_CancelRoute(RB_CANCEL_RESET);
   newStep=false;
+  manualRouteHold=false;
   thermalFaultLatch = 0;
   pendingThermalFaults = 0;
   spargeFlowFault = false;
@@ -2218,7 +2236,9 @@ void Power_On() {
 }
 
 void Power_Off() {
+  if (!powerOn || powerOffPending) return;
   Brewie_Reset();
+  powerOffPending = true;
   setValve(VALVE_OUTLET, VALVE_CLOSE);
   setValve(VALVE_MASH_IN, VALVE_OPEN);
   setValve(VALVE_BOIL_IN, VALVE_OPEN);
@@ -2229,6 +2249,13 @@ void Power_Off() {
   setValve(VALVE_COOL, VALVE_OPEN); 
   setValve(VALVE_MASH_RET, VALVE_OPEN);
   setValve(VALVE_BOIL_RET, VALVE_OPEN);
+  // Keep the servo supply available until the queued shutdown positions
+  // have been commanded; on a qualified fault the existing fail-off wins.
+  if (!Valve_Movement_Busy() || valveFaultLatch) Finish_Power_Off();
+}
+
+void Finish_Power_Off() {
+  powerOffPending = false;
   digitalWrite(VENT_FAN, LOW);
   digitalWrite(POWER_FAN, LOW);
   digitalWrite(PWR_EN_SERVO, LOW);

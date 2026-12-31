@@ -26,3 +26,4 @@ jobs:
       - run: python3 tests/valve_heater_interlock.py
       - run: python3 tests/full_brew_simulation.py --real-pump --sanitize
       - run: python3 tests/full_brew_simulation.py --real-valve --sanitize
+      - run: python3 tests/rb019_qualification.py

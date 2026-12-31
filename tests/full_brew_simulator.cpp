@@ -103,6 +103,13 @@ struct SerialPort {
 // the public entry so a passive wrapper can observe command and elapsed time.
 volatile uint8_t PORTJ=0,PORTA=0,PORTC=0,TIMSK4=0;
 volatile uint16_t TCNT4=0,ICR4=40000,OCR4A=0;
+#ifdef RB019_PASSIVE
+volatile uint8_t TIMSK5=0,PORTB=0,DDRE=0,PORTE=0;
+#define TOIE5 0
+#define OCIE5C 1
+#define A1 55
+#define A2 56
+#endif
 uint16_t analogRead(int pin);
 static unsigned valveCurrent[10]={130,130,130,130,130,130,130,130,130,130};
 static uint8_t syntheticAngle[10]={};
@@ -150,6 +157,9 @@ bool setValve(uint8_t p,uint8_t v){
     assert(p<10);
     valveRequests.push_back({millis(),p,v,dacSpeed[1],dacSpeed[0]});
     const bool running=dacSpeed[1]||dacSpeed[0];
+#ifdef RB019_PASSIVE
+    return rbActualSetValve(p,v); // independent observer: never services driver on request
+#endif
     const bool result=rbActualSetValve(p,v);
     if(Valve_Movement_Busy()){
         const uint32_t at=millis();
@@ -252,6 +262,7 @@ void Process_Sensors(){}
 void Process_Temperature(){}
 void Power_On();
 void Power_Off();
+void Finish_Power_Off();
 bool Brewie_Read();
 void Brewie_Status();
 uint8_t floatToStringAppend(float*,char*);
@@ -297,7 +308,10 @@ static void RBLog(RBEvent e,uint16_t a=0,uint16_t b=0,uint16_t c=0,uint16_t d=0)
 #include "firmware_extracted.inc"
 
 void Power_On(){powerOn=true;}
+#ifndef RB019_PASSIVE
 void Power_Off(){Brewie_Reset();Close_All_Valves();powerOn=false;}
+void Finish_Power_Off(){powerOffPending=false;powerOn=false;}
+#endif
 
 static double massRaw=200;
 static bool waterFlow=true;
@@ -614,6 +628,9 @@ static void boundaryFault(int mode){
 }
 static void manualThermalFault(){
     boot();stop();
+    // Reset now completes queued closures before permitting manual starts.
+    for(unsigned t=0;t<10000 && Valve_Movement_Busy();t+=20)advance(20);
+    check(!Valve_Movement_Busy(),"manual heating starts after reset closures");
     command("P150 650");
     check(controller.mashTarget==65 && !brewing && powerOn,"powered manual heating setup");
     const auto offset=Serial.tx.size();

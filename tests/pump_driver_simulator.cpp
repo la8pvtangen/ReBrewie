@@ -10,6 +10,7 @@ static uint32_t now=0;
 static unsigned speed[2]={}, spiBytes=0;
 static uint16_t spiWord=0;
 uint8_t valveState[10]={};
+bool Valve_Movement_Busy(){return false;}
 uint16_t valveFaultLatch=0;
 uint8_t gpio[128]={};
 std::vector<std::pair<uint8_t,uint8_t>> valveRequests;

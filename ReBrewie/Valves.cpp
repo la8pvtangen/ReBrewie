@@ -94,10 +94,6 @@ bool setValve(uint8_t valve, uint8_t angle) {
     return false;
   }
   if (valveFaultLatch) return false;
-  if (valveRequested[valve] == setAngle && !valveMoving && valveState[valve] == setAngle) {
-    digitalWrite(PWR_EN_SERVO, LOW);
-    return valveState[valve] > VALVE_CLOSE_ANGLE;
-  }
   valveRequested[valve] = setAngle;
   bool replaced=false;
   for(uint8_t i=0;i<valveQueueCount;i++) {
@@ -110,6 +106,7 @@ bool setValve(uint8_t valve, uint8_t angle) {
       break;
     }
   }
+  if(!replaced && !(valveMoving && valveMovingIndex==valve) && valveState[valve]==setAngle) return false;
   if(!replaced && !queueHasAction(valve,setAngle)) {
     if (valveQueueCount >= ValveQueueCapacity) {
       valveQueueOverflow=true;
@@ -135,7 +132,7 @@ bool setValve(uint8_t valve, uint8_t angle) {
 
 void Valve_Process() {
   if (valveFaultLatch) {
-    Valve_Cancel();
+    if (Valve_Movement_Busy()) Valve_Cancel();
     return;
   }
   if (!valveMoving) {
