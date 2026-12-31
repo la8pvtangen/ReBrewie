@@ -36,6 +36,9 @@ bool setValve(uint8_t, uint8_t);
 void Valve_Process();
 void Valve_Cancel();
 bool Valve_Movement_Busy();
+uint32_t Valve_Epoch();
+bool Valve_Queue_Overflow();
+void Valve_Event(uint8_t event,uint8_t valve,uint16_t target,uint16_t detail);
 
 #endif
 

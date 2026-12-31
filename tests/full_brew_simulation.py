@@ -129,6 +129,7 @@ extern MockSPI SPI;
             subprocess.run([str(exe),"valve-pumpout",str(side)],check=True)
         for mode in ("valve-ambiguous","valve-manual","valve-fill"):
             subprocess.run([str(exe),mode],check=True)
+        subprocess.run([str(exe),"rb018-defects"],check=True)
     for x in (0,1):
         subprocess.run([str(exe),"retry-recipe",str(x)],check=True)
     for x in (3,5,7):

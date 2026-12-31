@@ -33,6 +33,15 @@ FIELDS = {
   25: ("VALVE_TRIP", ("latch_mask","valve_index")),
   26: ("VALVE_BLOCK", ("latch_mask","command")),
   27: ("STEP_RETRY", ("packet_id","command","age_ms","payload_length")),
+  28: ("ROUTE_BEGIN", ("route_id","owner","step","epoch")),
+  29: ("ROUTE_ACTIVATE", ("route_id","owner","mash_command","boil_command")),
+  30: ("ROUTE_CANCEL", ("route_id","owner","reason")),
+  31: ("ROUTE_INHIBIT", ("route_id","owner","reason")),
+  32: ("VALVE_QUEUE", ("epoch","queue_count","target","detail")),
+  33: ("VALVE_MOVE", ("event","valve","target","detail")),
+  34: ("VALVE_OVERFLOW", ("epoch","valve","target","queue_count")),
+  35: ("ACTUATOR", ("route_id","pump_out_mode","secondary","water_inlet")),
+  36: ("TRANSITION", ("kind","from_step","to_step")),
 }
 FRAME = re.compile(r"!RB1,([0-9A-F]{8}),([0-9A-F]{8}),([0-9A-F]{2}),([0-9A-F]{4}),([0-9A-F]{4}),([0-9A-F]{4}),([0-9A-F]{4}),([0-9A-F]{4})(?=$|[\s\"\\])")
 def signed16(x):

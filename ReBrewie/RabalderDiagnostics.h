@@ -11,7 +11,10 @@ enum RBEvent : uint8_t {
   RB_VALVES_SKIPPED=12, RB_SPARGE_STATE=13, RB_FILL_STATE=14,
   RB_SPARGE_TIMEOUT=15, RB_CALIBRATION=16, RB_STEP_COMPLETE=17,
   RB_PAUSE=18, RB_DROPPED=19, RB_THERMAL_FAULT=20, RB_THERMAL_BLOCK=21,
-  RB_PUMP_MODE=22, RB_PUMP_DRY=23, RB_VALVE_FAULT=24, RB_VALVE_TRIP=25, RB_VALVE_BLOCK=26, RB_STEP_RETRY=27
+  RB_PUMP_MODE=22, RB_PUMP_DRY=23, RB_VALVE_FAULT=24, RB_VALVE_TRIP=25, RB_VALVE_BLOCK=26, RB_STEP_RETRY=27,
+  RB_ROUTE_BEGIN=28, RB_ROUTE_ACTIVATE=29, RB_ROUTE_CANCEL=30, RB_ROUTE_INHIBIT=31,
+  RB_VALVE_QUEUE=32, RB_VALVE_MOVE=33, RB_VALVE_OVERFLOW=34, RB_ACTUATOR=35,
+  RB_TRANSITION=36
 };
 #ifndef RB_DIAGNOSTICS
 #define RB_DIAGNOSTICS 1
@@ -27,7 +30,7 @@ class RBDiagnostics {
     uint16_t step, values[4];
     uint8_t event;
   };
-  static const uint8_t Capacity = 24; // retain bounded bursts during blocking valve moves
+  static const uint8_t Capacity = 64; // bounded lifecycle bursts; no heap allocation
   Record queue[Capacity];
   uint8_t head=0, count=0;
   uint32_t seq=0, dropped=0;

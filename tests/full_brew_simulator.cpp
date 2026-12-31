@@ -272,10 +272,16 @@ void Fast_Water_Readings();
 void Valve_Process();
 void Valve_Cancel();
 bool Valve_Movement_Busy();
+uint32_t Valve_Epoch();
+void Brewie_ActivateRoute();
+void Brewie_CancelRoute(uint8_t);
+void Brewie_BeginRoute();
+void Valve_Event(uint8_t,uint8_t,uint16_t,uint16_t);
 #ifndef RB_REAL_VALVE
 void Valve_Process(){}
 void Valve_Cancel(){}
 bool Valve_Movement_Busy(){return false;}
+uint32_t Valve_Epoch(){return 1;}
 #endif
 #include "Notifications.h"
 #include "Notifications.cpp"
@@ -360,9 +366,10 @@ static void route(Recipe& r,int mash,int boil,int mi,int bi,int mr,int br){
 static std::string payload(const Recipe& r){
     std::string s="P103";for(auto v:r)s+=" "+std::to_string(v);return s;
 }
-static void accept(int index,uint32_t limit=15000){
-    for(uint32_t n=0;n<limit && (currStep!=index || !stepActive);n+=25)advance(25);
-    check(currStep==index && stepActive,"accept expected recipe step "+std::to_string(index));
+static void accept(int index,uint32_t limit=15000,bool requireActive=true){
+    for(uint32_t n=0;n<limit && (currStep!=index || (requireActive&&!stepActive));n+=25)advance(25);
+    unsigned valfaultcount=0;unsigned va=0,vb=0,vc=0,vd=0;unsigned overflowCount=0,overflowValve=0,overflowDetail=0;for(size_t i=0;i<events.size();i++){if(events[i].id==RB_VALVE_FAULT){valfaultcount++;va=events[i].a;vb=events[i].b;vc=events[i].c;vd=events[i].d;}if(events[i].id==RB_VALVE_OVERFLOW){overflowCount++;overflowValve=events[i].b;overflowDetail=events[i].d;}}
+    check(currStep==index && (!requireActive||stepActive),"accept expected recipe step "+std::to_string(index)+" pending="+std::to_string(valveRoutePending)+" owner="+std::to_string(routeOwner)+" epoch="+std::to_string(pendingRouteEpoch)+"/"+std::to_string(Valve_Epoch())+" brewing="+std::to_string(brewing)+" pause="+std::to_string(brewiePause)+" thermal="+std::to_string(thermalFaultLatch)+" valve="+std::to_string(valveFaultLatch)+" flow="+std::to_string(spargeFlowFault)+" currents="+std::to_string(valveLastCurrent[0])+","+std::to_string(valveLastCurrent[1])+" valfaults="+std::to_string(valfaultcount)+"/"+std::to_string(va)+","+std::to_string(vb)+","+std::to_string(vc)+","+std::to_string(vd)+" overflow="+std::to_string(overflowCount)+"/"+std::to_string(overflowValve)+"/"+std::to_string(overflowDetail));
 }
 static void send(const Recipe& r){command(payload(r));}
 static void boot(){
@@ -655,7 +662,7 @@ static void valveAmbiguousCurrent(){
 }
 static void overdueTimer(){
     boot();advance(10000);auto r=recipe(0,6,1);route(r,0,0,1,1,1,1);
-    send(r);accept(0,150000);
+    send(r);accept(0,150000,false);
     const auto remain=leftTime;const auto elapsed=millis()-statusTime;
     check(elapsed>2000 && remain==1,"real valve changes overrun short timer");
     advance(5);
@@ -671,7 +678,7 @@ static void valveAckDelay(){
     queuedDuringValve+=payload;queuedDuringValve+="X*";
     awaitedAck=std::string("$\x01",2)+char(120)+"*\r\n";
     // analogRead arms arrival 10 ms into the first actual valve movement.
-    send(r);accept(0,150000);
+    send(r);accept(0,150000,false);
     advance(500);
     check(queuedAt && ackAt>queuedAt,"queued command received real ACK");
     std::cout<<"OBSERVATION queued command ACK latency_ms="<<ackAt-queuedAt<<std::endl;
@@ -955,8 +962,70 @@ static void fillInterrupt(){
 #ifdef RB_REAL_VALVE
 #include "serial_communication_cases.h"
 #endif
+static void rb018Defects(){
+#ifdef RB_REAL_VALVE
+    boot();advance(10000);
+    brewieStep[0]=0;currStep=0;brewing=true;brewiePause=false;brewieStepRequestFlag=false;
+    Brewie_BeginRoute();
+    pendingMashPump=0;pendingBoilPump=120;pendingBoilTemperature=100;
+    setValve(VALVE_BOIL_IN,VALVE_OPEN);
+    Brewie_ActivateRoute();
+    check(valveRoutePending,"DEF-001 pending route exists");
+    command("P201");advance(1000);
+    check(!valveRoutePending&&!m.speed&&!b.speed&&!controller.boilTarget&&!gpio[INLET_1],
+          "DEF-001 pause cancels pending route and outputs");
+    stop();
+
+    boot();advance(10000);
+    brewieStep[0]=0;currStep=0;brewing=true;brewiePause=false;brewieStepRequestFlag=false;
+    Brewie_BeginRoute();pendingMashPump=0;pendingBoilPump=120;pendingBoilTemperature=100;
+    setValve(VALVE_BOIL_IN,VALVE_OPEN);Brewie_ActivateRoute();
+    thermalFaultLatch=2;pendingThermalFaults=2;
+    advance(1000);
+    check(!valveRoutePending&&!m.speed&&!b.speed&&!controller.boilTarget&&!gpio[INLET_1],
+          "DEF-002 thermal fault inhibits pending route");
+    stop();
+
+    boot();advance(10000);
+    brewieStep[0]=0;currStep=0;brewing=true;brewiePause=false;brewieStepRequestFlag=false;
+    Brewie_BeginRoute();pendingMashPump=0;pendingBoilPump=120;pendingBoilTemperature=100;
+    setValve(VALVE_BOIL_IN,VALVE_OPEN);Brewie_ActivateRoute();
+    command("P204");advance(1000);
+    check(!valveRoutePending&&!m.speed&&!b.speed&&currStep==0,
+          "DEF-003 Next Step cancels pending route");
+    stop();
+
+    boot();advance(10000);
+    brewieStep[0]=0;currStep=0;brewing=true;brewiePause=false;brewieStepRequestFlag=false;
+    Brewie_BeginRoute();pendingMashPump=0;pendingBoilPump=120;pendingBoilTemperature=100;
+    setValve(VALVE_BOIL_IN,VALVE_OPEN);Brewie_ActivateRoute();
+    command("P127");advance(1000);
+    check(!valveRoutePending&&!b.speed,
+          "DEF-004 P127 invalidates pending route");
+    stop();
+
+    boot();advance(10000);
+    for(uint8_t i=0;i<65;i++)setValve(i%10,(i%2)?VALVE_OPEN:VALVE_CLOSE);
+    advance(9000);
+    check(!valveFaultLatch&&!Valve_Queue_Overflow(),
+          "DEF-005 queue pressure is coalesced without silent cancellation");
+    stop();
+
+    boot();advance(10000);
+    setValve(VALVE_BOIL_IN,VALVE_OPEN);advance(800);
+    setValve(VALVE_BOIL_IN,VALVE_CLOSE);advance(800);
+    setValve(VALVE_BOIL_IN,VALVE_OPEN);advance(800);
+    check(valveState[VALVE_BOIL_IN]==VALVE_OPEN_ANGLE,
+          "DEF-006 OPEN-CLOSE-OPEN leaves open cache");
+    stop();
+    std::cout<<"PASS RB-FW-018 all six independent defect regressions\n";
+#else
+    std::cout<<"RB-FW-018 defect suite requires real-valve mode\n";
+#endif
+}
 int main(int argc,char** argv){
     check(argc>=2,"scenario argument");std::string mode=argv[1];
+    if(mode=="rb018-defects"){rb018Defects();return 0;}
     if(mode=="full")fullCycle();
     else if(mode=="transition"){check(argc==4,"transition args");transitionCase(std::atoi(argv[2]),std::atoi(argv[3])!=0);}
     else if(mode=="fault"){check(argc==3,"fault args");faultCase(std::atoi(argv[2]));}

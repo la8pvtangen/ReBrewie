@@ -9,6 +9,11 @@ prefix=r'''
 #include <cstdio>
 #include "rb_test_support.h"
 uint16_t valveFaultLatch=0;
+uint8_t thermalFaultLatch=0;
+bool spargeFlowFault=false;
+bool valveRoutePending=false;
+uint16_t routeIdentity=0;
+void Brewie_BeginRoute(){}
 int16_t brewieStep[32];
 bool spargeOverride=false,brewieWaterFill=false,stepActive=false;
 int currStep=0,spargePumpSpeed=0;
@@ -20,12 +25,12 @@ struct Brewie {void SetHeating(){} void SetCooling(){} void setTemperatures(floa
 Brewie *brewie=&br;
 int valve[16];
 void setValve(int i,int v){valve[i]=v;}
-bool valveRoutePending=false;
 int16_t pendingMashPump=0,pendingBoilPump=0,pendingPumpOutMode=0;
 float pendingMashTemperature=0,pendingBoilTemperature=0;
 uint8_t pendingSecondary=0,pendingWaterInlet=0,pendingWater=0;
 bool pendingSpargeOverride=false,pendingWaterFill=false;
 bool Valve_Movement_Busy(){return false;}
+void Brewie_ActivateRoute(){valveRoutePending=false;spargeOverride=pendingSpargeOverride;brewieWaterFill=pendingWaterFill;stepActive=true;mashPump->setPumpSpeed(pendingMashPump);boilPump->setPumpSpeed(pendingBoilPump);}
 '''
 prefix+="\nenum { UNUSED=0,"+",".join(fields)+"};\nenum {"+",".join(valves)+"};\n"
 suffix=r'''

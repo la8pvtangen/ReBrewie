@@ -6,11 +6,14 @@ prefix=r'''
 #include <cstdint>
 #include <cstdio>
 #include "rb_test_support.h"
+#include "RBRouteLifecycle.h"
 uint16_t valveFaultLatch=0;
 #include <cassert>
 bool brewieStepRequestFlag=false,lastStep=false,requestNextStep=false,stepActive=true,brewieWaterFill=false,spargeOverride=true;
 uint8_t thermalFaultLatch=0;
 bool spargeFlowFault=false;
+bool valveRoutePending=false;
+uint16_t routeIdentity=0;
 bool brewing=true,newStep=false,brewiePause=false,waterOverride=false;
 int currStep=0;
 int brewieStep[22],brewieStepBuffer[22],leftTime=0,stepTime=0;
@@ -19,6 +22,7 @@ int inlet[2]={1,1};
 void digitalWrite(int p,int v){inlet[p]=v;}
 struct Pump {int speed=0;void setPumpSpeed(int v){speed=v;}} m,b;
 Pump *mashPump=&m,*boilPump=&b;
+void Brewie_CancelRoute(uint8_t){valveRoutePending=false;spargeOverride=false;brewieWaterFill=false;m.speed=b.speed=0;inlet[0]=inlet[1]=0;}
 int calls=0, resets=0;
 void Run_Sparge(){assert(!spargeOverride && !brewieWaterFill);resets++;}
 void Fill_Boil_Tank(){assert(!spargeOverride && !brewieWaterFill);resets++;}
@@ -44,5 +48,5 @@ int main(){
 with tempfile.TemporaryDirectory() as d:
  p=pathlib.Path(d)/"test.cpp";p.write_text(prefix+"\nvoid Next(){"+manual+"}\n"+auto+suffix)
  exe=pathlib.Path(d)/"test"
- subprocess.run(["g++","-std=c++17","-Itests",str(p),"-o",str(exe)],check=True)
+ subprocess.run(["g++","-std=c++17","-Itests","-IReBrewie",str(p),"-o",str(exe)],check=True)
  subprocess.run([str(exe)],check=True)

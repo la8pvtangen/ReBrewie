@@ -1,4 +1,5 @@
 #include "Valves.h"
+#include "RBRouteLifecycle.h"
 
 #ifdef  B20
 volatile uint8_t* Valve_Port[10]  = { &PORTA, &PORTA, &PORTJ, &PORTJ, &PORTA, &PORTA, &PORTA, &PORTA, &PORTA, &PORTA };
@@ -18,7 +19,8 @@ struct ValveAction {
   uint8_t valve;
   uint16_t angle;
 };
-static ValveAction valveQueue[10];
+static const uint8_t ValveQueueCapacity = 10;
+static ValveAction valveQueue[ValveQueueCapacity];
 static uint8_t valveQueueCount = 0;
 static uint8_t valveQueueHead = 0;
 static bool valveMoving = false;
@@ -28,6 +30,12 @@ static uint32_t valveMoveStart = 0;
 static uint32_t valveMoveSum = 0;
 static uint16_t valveMoveSamples = 0;
 static uint16_t valveRequested[10] = {255,255,255,255,255,255,255,255,255,255};
+static uint32_t valveEpoch = 1;
+static bool valveQueueOverflow = false;
+static uint8_t valveQueuePressure = 0;
+
+uint32_t Valve_Epoch(){return valveEpoch;}
+bool Valve_Queue_Overflow(){return valveQueueOverflow;}
 
 bool Valve_Movement_Busy() {
   return valveMoving || valveQueueCount != 0;
@@ -41,6 +49,11 @@ void Valve_Cancel() {
   valveQueueHead = 0;
   valveMoveSamples = 0;
   valveMoveSum = 0;
+  valveQueueOverflow=false;
+  ++valveEpoch;if(!valveEpoch)++valveEpoch;
+  for(uint8_t i=0;i<10;i++)valveRequested[i]=255;
+  valveQueuePressure=0;
+  Valve_Event(RB_VALVE_EVENT_CANCEL,255,0,0);
 }
 
 static uint16_t normalizeValveAngle(uint8_t angle) {
@@ -51,9 +64,10 @@ static uint16_t normalizeValveAngle(uint8_t angle) {
 }
 
 static bool queueHasAction(uint8_t valve,uint16_t angle) {
-  for (uint8_t i=0;i<valveQueueCount;i++) {
-    const uint8_t index=(uint8_t)((valveQueueHead+i)%10);
-    if (valveQueue[index].valve==valve && valveQueue[index].angle==angle) return true;
+  if (valveMoving && valveMovingIndex==valve && valveMovingAngle==angle) return true;
+  if (valveQueueCount) {
+    const uint8_t tail=(uint8_t)((valveQueueHead+valveQueueCount-1)%ValveQueueCapacity);
+    if (valveQueue[tail].valve==valve && valveQueue[tail].angle==angle) return true;
   }
   return false;
 }
@@ -85,13 +99,36 @@ bool setValve(uint8_t valve, uint8_t angle) {
     return valveState[valve] > VALVE_CLOSE_ANGLE;
   }
   valveRequested[valve] = setAngle;
-  if (!queueHasAction(valve,setAngle)) {
-    if (valveQueueCount >= 10) Valve_Cancel();
-    if (valveQueueCount >= 10) return false;
-    const uint8_t tail=(uint8_t)((valveQueueHead+valveQueueCount)%10);
+  bool replaced=false;
+  for(uint8_t i=0;i<valveQueueCount;i++) {
+    const uint8_t index=(uint8_t)((valveQueueHead+i)%ValveQueueCapacity);
+    if(valveQueue[index].valve==valve) {
+      if(valveQueue[index].angle!=setAngle) {
+        valveQueue[index].angle=setAngle;
+      }
+      replaced=true;
+      break;
+    }
+  }
+  if(!replaced && !queueHasAction(valve,setAngle)) {
+    if (valveQueueCount >= ValveQueueCapacity) {
+      valveQueueOverflow=true;
+      Valve_Event(RB_VALVE_EVENT_OVERFLOW,valve,setAngle,valveQueueCount);
+      latchValveFault(valve,UINT16_MAX,setAngle);
+      Valve_Cancel();
+      return false;
+    }
+    const uint8_t tail=(uint8_t)((valveQueueHead+valveQueueCount)%ValveQueueCapacity);
     valveQueue[tail].valve=valve;
     valveQueue[tail].angle=setAngle;
     valveQueueCount++;
+    if(++valveQueuePressure>=32) {
+      valveQueueOverflow=true;
+      Valve_Event(RB_VALVE_EVENT_OVERFLOW,valve,setAngle,valveQueuePressure);
+      latchValveFault(valve,UINT16_MAX,setAngle);
+      Valve_Cancel();
+      return false;
+    }
   }
   return false;
 }
@@ -104,7 +141,7 @@ void Valve_Process() {
   if (!valveMoving) {
     if (valveQueueCount==0) return;
     const ValveAction action=valveQueue[valveQueueHead];
-    valveQueueHead=(uint8_t)((valveQueueHead+1)%10);
+    valveQueueHead=(uint8_t)((valveQueueHead+1)%ValveQueueCapacity);
     valveQueueCount--;
     if (valveState[action.valve]==action.angle) {
       valveRequested[action.valve]=action.angle;
@@ -113,9 +150,11 @@ void Valve_Process() {
     valveMoving=true;
     valveMovingIndex=action.valve;
     valveMovingAngle=action.angle;
+    Valve_Event(RB_VALVE_EVENT_START,action.valve,(uint16_t)action.angle,0);
     valveMoveStart=millis();
     valveMoveSum=0;
     valveMoveSamples=0;
+    valveQueuePressure=0;
     valveState[action.valve]=255;
     digitalWrite(PWR_EN_SERVO,HIGH);
     valvePWM=action.valve;
@@ -148,6 +187,8 @@ void Valve_Process() {
   }
   valveState[valveMovingIndex]=(uint8_t)valveMovingAngle;
   valveRequested[valveMovingIndex]=(uint16_t)valveMovingAngle;
+  valveQueuePressure=0;
+  Valve_Event(RB_VALVE_EVENT_COMPLETE,valveMovingIndex,(uint16_t)valveMovingAngle,valveI);
 }
 
 ISR(TIMER4_COMPA_vect){

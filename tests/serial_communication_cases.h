@@ -137,7 +137,7 @@ static void serialCase(const std::string& name){
     }else if(name=="finite-valve-overflow"){
         auto r=recipe(0,6,30);route(r,0,0,1,1,1,1);
         queuedDuringValve=serialFrame("P125",120);queueCopies=3;
-        send(r);accept(0);advance(500);
+        send(r);accept(0,15000,false);advance(500);
         check(Serial.dropped==0,"cooperative valve movement retains all finite-ring bytes");
         std::cout<<"OBSERVATION finite UART dropped_bytes="<<Serial.dropped<<" queued_copies="<<copiesInjected<<"\n";
         advanceClock(101);Brewie_Read();const auto from=Serial.tx.size();serialFeed(serialFrame("P125",121));
