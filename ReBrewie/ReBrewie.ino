@@ -448,6 +448,12 @@ void Brewie_Command_Decode() {
         RBLog(RB_THERMAL_BLOCK, thermalFaultLatch, 100 + commandNum);
         return;
       }
+      // Manual liquid-routing changes invalidate pending recipe output requests.
+      // Hop valves are independent of liquid routing.
+      if (valveRoutePending && ((commandNum >= 12 && commandNum <= 15) ||
+                               (commandNum >= 30 && commandNum <= 37))) {
+        Brewie_CancelRoute(RB_CANCEL_MANUAL);
+      }
       if (commandNum == 3) {
         Brewie_Step();
       } else if (commandNum == 10) {
