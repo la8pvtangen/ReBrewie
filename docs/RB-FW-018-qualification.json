@@ -1,0 +1,71 @@
+{
+  "qualification": "RB-FW-018",
+  "date": "2026-12-31",
+  "branch": "rabalder/dev",
+  "implementation_commit": "1b50040cfa6bd57388869eec69f1cae1784b5784",
+  "rb_fw017_baseline": "c65f9edccc1199af8950acd054d0660f352289e8",
+  "disposition": {
+    "continued_development": "GO",
+    "offline_frontend_integration": "CONDITIONAL_GO",
+    "physical_installation": "NO_GO"
+  },
+  "physical_installation_authorized": false,
+  "defect_matrix": [
+    {"id":"DEF-001","baseline":"failed","corrected":"PASS","limitation":"host simulation"},
+    {"id":"DEF-002","baseline":"failed","corrected":"PASS","limitation":"host simulation"},
+    {"id":"DEF-003","baseline":"failed","corrected":"PASS","limitation":"host simulation"},
+    {"id":"DEF-004","baseline":"failed","corrected":"PASS","limitation":"host simulation"},
+    {"id":"DEF-005","baseline":"failed","corrected":"PASS","limitation":"coalescing and host queue pressure"},
+    {"id":"DEF-006","baseline":"failed","corrected":"PASS","limitation":"host cache and valve state"}
+  ],
+  "measurements": {
+    "ack_latency_ms": 1,
+    "uart_dropped_bytes": 0,
+    "max_status_gap_ms": 1014,
+    "physical_valve_window_ms": 800,
+    "historical_recipe_steps": "51/51",
+    "duplicate_p103_p204_stress": "PASS",
+    "diagnostic_queue_records": 64
+  },
+  "gates": {
+    "native_regressions": "PASS",
+    "asan_ubsan_full_brew": "PASS",
+    "asan_ubsan_real_pump": "PASS",
+    "asan_ubsan_real_valve": "PASS",
+    "six_defect_suite": "PASS",
+    "two_clean_local_builds": "PASS",
+    "intel_hex_integrity": "PASS",
+    "local_vs_linux_hex_parity": "PASS",
+    "check_byte_gate": "BLOCKED_UNVERIFIED",
+    "physical_verification": "NOT_PERFORMED"
+  },
+  "build": {
+    "flash_bytes": 47186,
+    "flash_capacity_bytes": 253952,
+    "flash_percent": 18.55,
+    "global_sram_bytes": 3207,
+    "sram_capacity_bytes": 8192,
+    "sram_percent": 39.15,
+    "remaining_static_accounting_bytes": 4985,
+    "hex_sha256": "05b27f229490655ddec9abd352366bdeb905d82732270258049707a1cec7061d",
+    "stack_high_water_measured": false
+  },
+  "github_actions": [
+    {
+      "workflow": "Rabalder offline regression",
+      "run_id": 52872336225,
+      "url": "https://github.com/la8pvtangen/ReBrewie/actions/runs/52872336225",
+      "status": "success",
+      "head_sha": "1b50040cfa6bd57388869eec69f1cae1784b5784"
+    },
+    {
+      "workflow": "Rabalder B20+ DEV qualification",
+      "run_id": 52872336371,
+      "url": "https://github.com/la8pvtangen/ReBrewie/actions/runs/52872336371",
+      "status": "success",
+      "head_sha": "1b50040cfa6bd57388869eec69f1cae1784b5784"
+    }
+  ],
+  "firmware_package_created": false,
+  "physical_firmware_flashing_performed": false
+}
