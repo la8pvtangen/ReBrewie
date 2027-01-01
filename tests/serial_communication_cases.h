@@ -35,6 +35,19 @@ static void serialCase(const std::string& name){
              "P800 1 2 3 4","P800 1 2 3 4 100 6","P800 1 2 3 nan 100","P998 0 1"})serialReject(p);
         serialReject("P800 266 65536 0 0 100");
         serialReject("P800 266 -1 0 0 100");
+        // Original frontend sends P80, not a four-character P800 token.
+        for(const auto& p:std::vector<std::string>{"P80", "P81 266 2515 0 0 100", "P80 0 2515 0 0 100",
+             "P80 266 -1 0 0 100", "P80 266 65536 0 0 100", "P80 266 2515 nan 0 100",
+             "P80 266 2515 0 0", "P80 266 2515 0 0 100 1", "P80 266 2515 0 0 100 "}) serialReject(p);
+        const std::string calibration="P80 266.5 2515.25 0.125 0.25 98.5";
+        const auto before=serialSnapshot();const auto tx=Serial.tx.size();
+        serialFeed(serialFrame(calibration,94,fixtureCheckByte(calibration)^1));
+        check(serialSnapshot()==before && Serial.tx.size()==tx,"P80 invalid CRC has no effect or ACK");
+        serialFeed(serialFrame(calibration,94));
+        check(Serial.tx.substr(tx)==std::string("$\x01^*\r\n",6),"original P80 receives matching ACK");
+        check(calibrationSent && toLiter==266.5f && toLiterNull==2515.25f && mashDelta==.125f && boilDelta==.25f && controller.GetBoilingPoint()==98.5f,"P80 retains calibration decode semantics");
+        const auto next=Serial.tx.size();serialFeed(serialFrame("P800 266 2515 0 0 100",95));
+        check(Serial.tx.substr(next)==std::string("$\x01_*\r\n",6),"existing P800 acceptance preserved");
     }else if(name=="recipe"){
         const auto valid=payload(boil(1,300));
         serialReject("P103 1");serialReject(valid+" 0 0 0");serialReject(valid+" ");

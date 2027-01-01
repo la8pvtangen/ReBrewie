@@ -111,19 +111,25 @@ static inline bool RBParseRecipe(const char* payload,const RBCommandFields& f,in
   return true;
 }
 
+static inline bool RBValidateCalibration(const char* p, const RBCommandFields& f) {
+  if(f.count!=6)return false;
+  for(uint8_t i=1;i<6;++i){
+    float n;
+    if(!f.number(p,i,n) || (i==1 && n<=0) || (i==2 && (n<0 || n>65535)))return false;
+  }
+  return true;
+}
+
 static inline bool RBValidateCommand(const char* p) {
-  RBCommandFields f;if(!f.parse(p) || f.lengths[0]!=4 || p[0]!='P')return false;
+  RBCommandFields f;if(!f.parse(p) || p[0]!='P')return false;
+  // The original 4.1.0 frontend emits the three-character P80 calibration
+  // command. Keep the existing five-field bounds and CRC gate.
+  if(f.lengths[0]==3 && memcmp(p,"P80",3)==0)return RBValidateCalibration(p,f);
+  if(f.lengths[0]!=4)return false;
   for(uint8_t i=1;i<4;++i)if(p[i]<'0'||p[i]>'9')return false;
   const unsigned code=(p[1]-'0')*100U+(p[2]-'0')*10U+p[3]-'0';
   if(code==103){int16_t values[22];bool negative;return RBParseRecipe(p,f,values,negative);}
-  if(code>=800 && code<=899){
-    if(f.count!=6)return false;
-    for(uint8_t i=1;i<6;++i){
-      float n;
-      if(!f.number(p,i,n) || (i==1 && n<=0) || (i==2 && (n<0 || n>65535)))return false;
-    }
-    return true;
-  }
+  if(code>=800 && code<=899)return RBValidateCalibration(p,f);
   switch(code){
     case 128:case 150:case 151:{
       float n;return f.count==2 && f.number(p,1,n) && n>=-1 && n<=32767;
