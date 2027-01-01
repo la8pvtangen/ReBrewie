@@ -1,0 +1,29 @@
+name: RB-FW-022 offline regression
+on:
+  push:
+    branches: [rabalder/fw022-p80-compatibility]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  sparge:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 tests/sparge_regression.py
+
+      - run: python3 tests/transition_regression.py
+      - run: python3 tests/recipe_preservation.py
+      - run: python3 tests/resume_regression.py
+
+      - run: python3 tests/diagnostics_regression.py
+      - run: python3 tests/frontend_protocol_replay.py
+      - run: python3 tests/serial_communication_regression.py
+      - run: python3 tests/full_brew_simulation.py --sanitize
+      - run: python3 tests/pump_driver_simulation.py
+      - run: python3 tests/valve_heater_interlock.py
+      - run: python3 tests/full_brew_simulation.py --real-pump --sanitize
+      - run: python3 tests/full_brew_simulation.py --real-valve --sanitize
+      - run: python3 tests/rb019_qualification.py
