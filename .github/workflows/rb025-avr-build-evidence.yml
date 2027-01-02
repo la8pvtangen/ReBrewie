@@ -1,0 +1,150 @@
+name: RB-FW-025 isolated AVR build evidence (not a hardware release)
+on:
+  push:
+    branches: [rabalder/fw025-avr-qualification]
+permissions:
+  contents: read
+jobs:
+  reproducible:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Reconstruct and verify the exact RB-FW-025 simulator firmware
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 7412829a93afb5e526afd773ebada0a19029f646
+          cat > "$RUNNER_TEMP/rb025.patch" <<'PATCH'
+          --- a/ReBrewie/ReBrewie.ino
+          +++ b/ReBrewie/ReBrewie.ino
+          @@ -363,7 +363,12 @@
+                             (unsigned)stepTime, (unsigned)(uint16_t)leftTime);
+             uint8_t reportedThermalFaults = 0;
+             uint16_t reportedValveFaults = 0;
+          -  const bool reportStepRequest = requestNextStep && !thermalFaultLatch && !valveFaultLatch;
+          +  // A P103 status flag is permission for the frontend to send one more
+          +  // instruction. Never grant that permission while the single slot is occupied
+          +  // or another request is in flight. A pending demand survives valve travel.
+          +  const bool reportStepRequest = requestNextStep && stepChangeState == 0 &&
+          +      brewieStepBuffer[0] == -1 && !newStep && brewing && !brewiePause &&
+          +      !manualRouteHold && !spargeFlowFault && !thermalFaultLatch && !valveFaultLatch;
+             if (reportStepRequest) out.append("P103,");
+             else {
+               uint8_t slots = notificationCount < 4 ? notificationCount : 4;
+          @@ -416,7 +421,13 @@
+               // A P103 request substitutes for the notification field. Do not lose an
+               // ordinary queued fault just because that field was used for the request.
+               if (!reportStepRequest) ClearNotifications();
+          -    if (reportStepRequest) requestNextStep = false;
+          +    if (reportStepRequest) {
+          +      // Start the response timer only when the complete request is on the wire.
+          +      requestNextStep = false;
+          +      brewieStepRequestFlag = true;
+          +      stepChangeState = 1;
+          +      stepChangeTime = millis();
+          +    }
+               echoCount = 0;echoMessage[0] = 0;newCommand = false;
+             }
+           #if RB_DIAGNOSTICS
+          @@ -1969,19 +1980,19 @@
+               switch(stepChangeState) {
+                 case 0:
+                   if (requestNextStep) {
+          -          if (lastStep) {
+          +          if (lastStep && brewieStepBuffer[0] == -1 && !newStep) {
+                       currStep = -1;
+                       lastStep = false;
+          -          } else {
+          -            brewieStepRequestFlag = true;
+          -            // Add remaining time to keep total time "accurate"
+          +          } else if (!stepActive && !valveRoutePending) {
+          +            // Account for the departing step once, not the new active step
+          +            // when a deferred look-ahead request is finally transmitted.
+                       totalTime += leftTime;
+                       stepTime = 0;
+                       leftTime = 0;
+          -
+          -            stepChangeState++;
+          -            stepChangeTime = millis();
+                     }
+          +          // The status writer owns the transition to waiting-for-response.
+          +          // While the buffer is full, keep the demand pending and all safety
+          +          // checks active instead of starting a premature response timeout.
+                   } else if (brewiePause && currStep > -1 && !pendingThermalFaults && !pendingValveFaults) {
+                     currStep = -2;
+                   } else {
+          PATCH
+          git apply --check "$RUNNER_TEMP/rb025.patch"
+          git apply "$RUNNER_TEMP/rb025.patch"
+          cat > "$RUNNER_TEMP/rb025-source.sha256" <<'MANIFEST'
+          c1ebb6a9692d6e4f2166ad2d1102eebf5b00ee7af78c0c29c14e369a5ba900c3  ReBrewie/B20.h
+          2895339febcf58f4fc9c271170999a9219bba17f6b64b5456ae5a96fb47be61f  ReBrewie/B20Plus.h
+          e9f5537cd0b737cca18798b26fd15fae374a51c03e1901eb67ea6d29270650bd  ReBrewie/Brewie.cpp
+          dfa4b86cc914f439cda0f2a136fb57a9a855f25bddf0eab73bdc7385fbee6256  ReBrewie/Brewie.h
+          8384ff334eb6d63b1a1e761341b5aa624c68dfebe9a9b179fea70ca9f8b37ffe  ReBrewie/Heater.cpp
+          32387430da7e0107830385201c2d3445a4b8842ff1339e99b7c67713d73a7382  ReBrewie/Heater.h
+          2f96c2c628716cdcab81b5f4cf384a7284f20582faf853028ab5177eeefa8a03  ReBrewie/Notifications.cpp
+          92c4be5b9925b1764cb11efc67ab29ad6ba26fc9048aac9dd08fbe64b8745941  ReBrewie/Notifications.h
+          983eb3800b49a71b862998d9237ca1f494585bf3b7b4aba48f54d5a493404826  ReBrewie/Pressure.cpp
+          ea8ab73f38b390da0ec5aeba4e3cb6ad132eab41c08502a60b8703d363722672  ReBrewie/Pressure.h
+          f763533b5510a9031320cfa91c24137fbbb8b361c24af4595b6f93660c4fcdd5  ReBrewie/Pump.cpp
+          052c4c5d713e3bf71650002e374adf64e8ec889c0d5e678ee5c903babcc3f2bc  ReBrewie/Pump.h
+          b0ac3c733dcd14d31bce451e26599ac87674c40441ff1f6388a796e8cd4b3075  ReBrewie/RBRouteLifecycle.h
+          ad0de70f68519ce51a1aca706869d4e38979c90d88d2b89aa8764f346fbfefdd  ReBrewie/RBSerialSafety.h
+          6036b3d60833df9685f51f4f1681192d858e14d0b3029e697dc0c3e8cfc6ca34  ReBrewie/RabalderDiagnostics.h
+          24b0d031e9e049678dcf342f80babe7d83d94a271ab697eccce46a5e481102ca  ReBrewie/ReBrewie.ino
+          02cd92d61b2e642bfb92698a79cb4dd6975fd6d332c0462b79e1cf11fe9bb545  ReBrewie/Valves.cpp
+          474e25c761b8738d7efdebb1297e9f2a846ac83c9ef9736d9090ac1ba3339be6  ReBrewie/Valves.h
+          MANIFEST
+          sha256sum -c "$RUNNER_TEMP/rb025-source.sha256"
+          grep -F '#include "B20Plus.h"' ReBrewie/ReBrewie.ino
+      - uses: arduino/setup-arduino-cli@v2.0.0
+        with:
+          version: "1.2.2"
+      - name: Install original pinned toolchain
+        run: |
+          set -euo pipefail
+          arduino-cli core update-index
+          arduino-cli core install arduino:avr@1.8.6
+          arduino-cli lib update-index
+          arduino-cli lib install "OneWire@2.3.8" "DallasTemperature@3.9.0"
+      - name: Two reproducible B20Plus ATmega2560 builds (no upload)
+        run: |
+          set -euo pipefail
+          for n in 1 2; do
+            arduino-cli compile --clean --fqbn arduino:avr:mega:cpu=atmega2560 --build-property "compiler.cpp.extra_flags=-DRB_BUILD_ID=0x24b0d031UL" --build-path "$RUNNER_TEMP/rb025-build-$n" --output-dir "$RUNNER_TEMP/rb025-out-$n" ReBrewie
+          done
+          cmp "$RUNNER_TEMP/rb025-out-1/ReBrewie.ino.hex" "$RUNNER_TEMP/rb025-out-2/ReBrewie.ino.hex"
+          sha256sum "$RUNNER_TEMP"/rb025-out-*/ReBrewie.ino.hex
+          python3 - "$RUNNER_TEMP/rb025-out-1/ReBrewie.ino.hex" <<'PY'
+          import sys
+          from pathlib import Path
+          rows = Path(sys.argv[1]).read_text().splitlines()
+          assert rows and rows[-1] == ":00000001FF"
+          addresses = set()
+          base = 0
+          for row in rows:
+              assert row.startswith(":")
+              raw = bytes.fromhex(row[1:])
+              assert len(raw) == raw[0] + 5 and sum(raw) % 256 == 0
+              n, off, typ = raw[0], int.from_bytes(raw[1:3], "big"), raw[3]
+              if typ == 4:
+                  assert n == 2
+                  base = int.from_bytes(raw[4:6], "big") << 16
+              elif typ == 0:
+                  for a in range(base + off, base + off + n):
+                      assert a < 253952 and a not in addresses
+                      addresses.add(a)
+              else:
+                  assert typ in (1, 3, 5)
+          assert addresses and min(addresses) == 0
+          print("PASS identical clean HEX builds and address/checksum integrity:", len(addresses), "program bytes")
+          print("NO HARDWARE RELEASE; no HEX artifact archived or published")
+          PY
+          arduino-cli version
+          arduino-cli core list
+          arduino-cli lib list
+          git rev-parse HEAD
