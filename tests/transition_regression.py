@@ -10,7 +10,7 @@ prefix=r'''
 uint16_t valveFaultLatch=0;
 #include <cassert>
 bool brewieStepRequestFlag=false,lastStep=false,requestNextStep=false,stepActive=true,brewieWaterFill=false,spargeOverride=true;
-uint8_t thermalFaultLatch=0;
+uint8_t thermalFaultLatch=0,processFaultLatch=0;
 bool spargeFlowFault=false;
 bool valveRoutePending=false,manualRouteHold=false;
 bool Valve_Movement_Busy(){return false;}

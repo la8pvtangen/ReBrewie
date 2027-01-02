@@ -18,6 +18,7 @@
 // Global Configurations
 #include "RBSerialSafety.h"
 #include "RBRouteLifecycle.h"
+#include "RBProcessSafety.h"
 uint8_t spargePumpSpeed = 100;      // Reduce sparging pumping speed
 
 const uint8_t mcuVersion = 7;
@@ -48,6 +49,9 @@ bool safetyShutdown = false;
 uint8_t thermalFaultLatch = 0;
 uint8_t pendingThermalFaults = 0;
 uint16_t pendingValveFaults = 0; // E200..E209; survives software reset
+uint8_t processFaultLatch = 0; // R1: cannot be cleared by UI Continue or software Reset
+uint8_t pendingProcessFaults = 0;
+RBPressureQuality pressureQuality;
 bool waterOverride = false;
 bool fastWaterReadings = false;
 bool brewieStepRequestFlag = false;
@@ -150,14 +154,17 @@ void setup() {
 }
 
 void Finish_Power_Off();
+void Check_Process_Safety();
 
 void loop() {
   if (powerOn) Valve_Process();
   if (powerOffPending && (!Valve_Movement_Busy() || valveFaultLatch)) Finish_Power_Off();
   if (powerOn && !powerOffPending) {
     Process_Sensors();
+    Check_Process_Safety();
     brewie->Temperature_Control();
     Check_Qualified_Thermal_Faults();
+    Check_Process_Safety();
     if (digitalRead(POWER_BUTTON) == HIGH) {
       powerButton = true;
     }
@@ -220,7 +227,7 @@ void Brewie_BeginRoute() {
 
 void Brewie_ActivateRoute() {
   if (!valveRoutePending) return;
-  if (!powerOn || !brewing || brewiePause || manualRouteHold || thermalFaultLatch || valveFaultLatch || spargeFlowFault ||
+  if (!powerOn || !brewing || brewiePause || manualRouteHold || thermalFaultLatch || valveFaultLatch || spargeFlowFault || processFaultLatch ||
       routeOwner!=RB_OWNER_RECIPE || pendingRouteEpoch!=Valve_Epoch() || pendingRouteStep!=currStep) {
     RBLog(RB_ROUTE_INHIBIT,routeIdentity,routeOwner,RB_CANCEL_STALE);
     Brewie_CancelRoute(RB_CANCEL_STALE);
@@ -363,7 +370,13 @@ void Brewie_Status_Write() {
                   (unsigned)stepTime, (unsigned)(uint16_t)leftTime);
   uint8_t reportedThermalFaults = 0;
   uint16_t reportedValveFaults = 0;
-  const bool reportStepRequest = requestNextStep && !thermalFaultLatch && !valveFaultLatch;
+  uint8_t reportedProcessFaults = 0;
+  // A P103 status flag is permission for the frontend to send one more
+  // instruction. Never grant that permission while the single slot is occupied
+  // or another request is in flight. A pending demand survives valve travel.
+  const bool reportStepRequest = requestNextStep && stepChangeState == 0 &&
+      brewieStepBuffer[0] == -1 && !newStep && brewing && !brewiePause &&
+      !manualRouteHold && !spargeFlowFault && !thermalFaultLatch && !valveFaultLatch && !processFaultLatch;
   if (reportStepRequest) out.append("P103,");
   else {
     uint8_t slots = notificationCount < 4 ? notificationCount : 4;
@@ -378,6 +391,13 @@ void Brewie_Status_Write() {
       const uint16_t bit = 1U << i;
       if (pendingValveFaults & bit) {
         out.append("E20%u,", (unsigned)i);reportedValveFaults |= bit;++slots;
+      }
+    }
+    const char* const processCodes[] = {"E210", "E118", "E011", "E220", "E221"};
+    for (uint8_t i = 0; i < 5 && slots < 4; ++i) {
+      const uint8_t bit = 1U << i;
+      if (pendingProcessFaults & bit) {
+        out.append("%s,", processCodes[i]);reportedProcessFaults |= bit;++slots;
       }
     }
   }
@@ -413,10 +433,17 @@ void Brewie_Status_Write() {
   if (rbStatusWritten == brewieLength) {
     pendingThermalFaults &= ~reportedThermalFaults;
     pendingValveFaults &= ~reportedValveFaults;
+    pendingProcessFaults &= ~reportedProcessFaults;
     // A P103 request substitutes for the notification field. Do not lose an
     // ordinary queued fault just because that field was used for the request.
     if (!reportStepRequest) ClearNotifications();
-    if (reportStepRequest) requestNextStep = false;
+    if (reportStepRequest) {
+      // Start the response timer only when the complete request is on the wire.
+      requestNextStep = false;
+      brewieStepRequestFlag = true;
+      stepChangeState = 1;
+      stepChangeTime = millis();
+    }
     echoCount = 0;echoMessage[0] = 0;newCommand = false;
   }
 #if RB_DIAGNOSTICS
@@ -450,6 +477,7 @@ void Brewie_Command_Decode() {
         RBLog(RB_THERMAL_BLOCK, thermalFaultLatch, 100 + commandNum);
         return;
       }
+      if (processFaultLatch) return;
       // A manual liquid route or pump stop supersedes automatic ownership.
       // Manual starts must never release a cancelled/incomplete recipe path.
       const bool recipeOwned = valveRoutePending || routeOwner!=RB_OWNER_NONE || stepActive ||
@@ -549,7 +577,7 @@ void Brewie_Command_Decode() {
       }
     } else if (brewieData[3] == '2') {
       if (commandNum == 0) {            // Start
-        if (spargeFlowFault || thermalFaultLatch || valveFaultLatch) {
+        if (spargeFlowFault || thermalFaultLatch || valveFaultLatch || processFaultLatch) {
           if (valveFaultLatch) RBLog(RB_VALVE_BLOCK, valveFaultLatch, 200);
           if (thermalFaultLatch) RBLog(RB_THERMAL_BLOCK, thermalFaultLatch, 200);
           Serial.println("!Start blocked: unresolved fault");
@@ -572,7 +600,7 @@ void Brewie_Command_Decode() {
       } else if (commandNum == 1) {     // Pause
         Brewie_Pause();
       } else if (commandNum == 2) {     // Continue
-        if (spargeFlowFault || thermalFaultLatch || valveFaultLatch) {
+        if (spargeFlowFault || thermalFaultLatch || valveFaultLatch || processFaultLatch) {
           if (valveFaultLatch) RBLog(RB_VALVE_BLOCK, valveFaultLatch, 202);
           if (thermalFaultLatch) RBLog(RB_THERMAL_BLOCK, thermalFaultLatch, 202);
           Serial.println("!Resume blocked: unresolved fault");
@@ -597,7 +625,7 @@ void Brewie_Command_Decode() {
         RBLog(RB_RESUME, 1, 0);
         }
       } else if (commandNum == 4) {     // Next step
-        if (!thermalFaultLatch && !valveFaultLatch && (brewieStepRequestFlag == false || lastStep == true)) {
+        if (!thermalFaultLatch && !valveFaultLatch && !processFaultLatch && (brewieStepRequestFlag == false || lastStep == true)) {
           // Stop autonomous transfer before releasing its ownership.
           if (spargeOverride || brewieWaterFill) {
             mashPump->setPumpSpeed(0);
@@ -643,6 +671,7 @@ void Brewie_Command_Decode() {
     } else if (brewieData[3] == '8') {
       // Load calibration constants to MCU
       calibrationSent = true;
+      pressureQuality.reset(); // never certify samples from another calibration
       digitalWrite(POWER_LIGHT, HIGH);
       toLiter = atof(&brewieData[brewieCommand[1][0]]);
       toLiterNull = atof(&brewieData[brewieCommand[2][0]]);
@@ -714,7 +743,7 @@ void Brewie_Step() {
 }
 
 void Step_Change() {
-  if (brewing && !manualRouteHold && !spargeFlowFault && !thermalFaultLatch && !valveFaultLatch) {
+  if (brewing && !manualRouteHold && !spargeFlowFault && !thermalFaultLatch && !valveFaultLatch && !processFaultLatch) {
     if (!stepActive && !valveRoutePending && !Valve_Movement_Busy() && newStep) {
       if (brewieStepBuffer[0] >= 0) {
         for (uint8_t go = 0; go < 22; go++) {
@@ -753,7 +782,7 @@ void Step_Change() {
 }
 
 void Process_Step() {
-  if (valveFaultLatch || thermalFaultLatch || spargeFlowFault) return;
+  if (valveFaultLatch || thermalFaultLatch || spargeFlowFault || processFaultLatch) return;
   Brewie_BeginRoute();
   // Skip steps if they seem to be of no practical use
   bool zeroTimeStep = false;
@@ -1179,6 +1208,13 @@ void Process_Sensors() {
     Serial.println("!Power brownout imminent!");
   }*/
 
+  // Only consecutive eligible samples contribute to a settled average.
+  const bool stationary = !boilPump->isRunning() && boilPump->pumpTach() < 5;
+  if (pressureQuality.observePump(stationary, millis()) || !stationary ||
+      !pressureQuality.rawFresh(millis())) {
+    massAve = 0;
+    massSamp = 0;
+  }
   // Pressure sensor seems to take > 100ms to take a reading
   // Process I2C Weight/Pressure Sensors
   if (millis() - massTime > 44) {
@@ -1186,15 +1222,23 @@ void Process_Sensors() {
 
     uint8_t errorCode = PressureReadAll(&massFast, &massTemp, massAddress);
     if (errorCode != 0) {
-      massSensor = errorCode;
+      pressureQuality.failed();
+      validMass = false;
+      massAve = 0;
+      massSamp = 0;
       TWIInit();
     }
 
     uint8_t massPlusStatus = (massFast >> 14);
     uint8_t massStatus = (massPlusStatus & 0x03);
     
+    // Command-mode/diagnostic data is not a measurement; stale data ages out.
+    if (errorCode == 0 && (massStatus == 1 || massStatus == 3)) {
+      pressureQuality.failed(); validMass = false; massAve = 0; massSamp = 0;
+    }
     // Check status flags for new data or error
     if (massStatus == 0 && errorCode == 0) {
+      pressureQuality.rawAccepted(millis());
       validMass = true;
       massFast = massFast & 0x3FFF;
       massTempInC = ((float)massTemp/256.0 - 70.0);
@@ -1215,7 +1259,7 @@ void Process_Sensors() {
         massFast = 0;
       }
       // Don't add to main water level accumulator if reading isn't going to be accurate
-      if (boilPump->pumpTach() < 5 && !boilPump->isRunning()) {
+      if (stationary) {
         massAve += massFast;
         massSamp++;
       }
@@ -1237,6 +1281,7 @@ void Process_Sensors() {
         }
         waterVolume = (float)massSensor/toLiter;
       }
+      pressureQuality.levelAccepted(millis(), waterVolume);
       massAve = 0;
       massSamp = 0;
     }
@@ -1683,33 +1728,60 @@ void Fill_Boil_Tank() {
   }
 }
 
+void Check_Process_Safety() {
+  if (!powerOn || powerOffPending) return;
+  if (processFaultLatch) { brewie->SetBoilLevelPermit(false); return; }
+  const uint32_t now = millis();
+  const bool stationary = !boilPump->isRunning() && boilPump->pumpTach() < 5;
+  const bool boilHeat = brewie->BoilHeatRequested() || brewie->BoilHeaterOn();
+  const bool mashHeat = brewie->MashHeaterOn();
+  const bool waterActive = boilHeat || mashHeat || brewieWaterFill || spargeOverride ||
+      mashPump->isRunning() || boilPump->isRunning() || digitalRead(INLET_1);
+  const bool validCalibration = isfinite(toLiter) && toLiter > 0.0f &&
+      isfinite(waterVolume) && waterVolume >= 0.0f;
+  const bool rawGood = validCalibration && pressureQuality.rawFresh(now) && massSensor != 65535;
+  const bool settledGood = stationary && rawGood && pressureQuality.levelFresh(now);
+  // During a normal pump-to-stationary transition, hold the boil heater until
+  // a new settled measurement exists. Do not treat the old value as fresh.
+  // While circulating, retain the pump dry protection and last qualified
+  // settled level; actual hydraulic/thermal protection still needs hardware evidence.
+  const bool boilPermit = rawGood &&
+      (stationary ? (settledGood && waterVolume >= 2.0f) :
+                   (pressureQuality.lastSettledEnough && !boilPump->pumpIsDry()));
+  brewie->SetBoilLevelPermit(boilPermit);
+
+  uint8_t faults = 0;
+  const float currentLimit = machineVoltage == 240 ? 12.0f : 20.0f;
+  if (acCurrent > currentLimit) faults |= RB_PROCESS_OVERCURRENT;
+  if (massSensor == 65535 || (waterActive && !rawGood) ||
+      (boilHeat && stationary && pressureQuality.settleExpired(now)) ||
+      (digitalRead(INLET_1) && stationary && !settledGood)) faults |= RB_PROCESS_PRESSURE;
+  if (boilHeat && settledGood && waterVolume < 2.0f) faults |= RB_PROCESS_LOW_WATER;
+  if (boilHeat && boilPump->pumpIsDry()) faults |= RB_PROCESS_BOIL_DRY;
+  if (mashHeat && mashPump->pumpIsDry()) faults |= RB_PROCESS_MASH_DRY;
+  if (!faults) return;
+
+  brewie->SetBoilLevelPermit(false);
+  processFaultLatch |= faults;
+  pendingProcessFaults |= faults;
+  safetyShutdown = true;
+  errorNotification = true;
+  // Stop and invalidate outputs without relying on notification configuration,
+  // queue space, or whether the UI is requesting/acknowledging a recipe step.
+  Brewie_CancelRoute(RB_CANCEL_THERMAL);
+  if (currStep < 0) Close_All_Valves();
+  Brewie_Pause();
+  requestNextStep = brewieStepRequestFlag = newStep = false;
+  stepChangeState = 0;
+  brewieStepBuffer[0] = -1;
+  Serial.print("!R1 process safety latch: ");
+  Serial.println(processFaultLatch);
+}
+
 void Safety_Check() {
-  static uint8_t safetyCheckCount = 0;
-  static uint8_t currentStep = -1;
+  Check_Process_Safety();
   static uint8_t heaterCheck = 0;
-  float currentLimit = 0.0;
-
-  if (currentStep != brewieStep[0]) {
-    currentStep = brewieStep[0];
-    safetyCheckCount = 0;
-  }
-  if (stepActive == false) {
-    safetyCheckCount = 0;
-  }
-
-  if (machineVoltage == 240) {
-    currentLimit = 12.0;
-  } else {
-    currentLimit = 20.0;
-  }
-  
-  // Overcurrent check
-  if (acCurrent > currentLimit) {
-    // Shut down heaters immediately
-    if (AddNotification("E210")) {
-      Brewie_Pause();
-    }
-  } else if (acCurrent < 2.0) {
+  if (acCurrent < 2.0) {
     // Heater undercurrent check (should be ~10-12 for 120V, 7-10 for 240V)
     if (brewie->MashHeaterOn()) {
       Serial.println("Say what?");
@@ -1765,28 +1837,6 @@ void Safety_Check() {
     }
   }
   
-  // Turn off boil heater if no water detected
-  // Empty tank safety
-  if (brewie->BoilHeaterOn()) {
-    // Pressure sensor is too unreliable when pump is running or right after it's turned off
-    if (boilPump->pumpTach() == 0) {
-      if ((float)((massSensor)/toLiter) < 2.0) {
-        safetyCheckCount++;
-      }
-    } else if (boilPump->pumpIsDry()) {
-      if (AddNotification("E221")) {
-        Brewie_Pause();
-      }
-    }
-  }
-  if (brewie->MashHeaterOn()) {
-    if (mashPump->pumpIsDry()) {
-      if (AddNotification("E220")) {
-        Brewie_Pause();
-      }
-    }
-  }
-
   // Internal temperature safety
   if (boardTemp > 350) {
     digitalWrite(VENT_FAN, HIGH);
@@ -1799,6 +1849,7 @@ void Safety_Check() {
     digitalWrite(POWER_FAN, LOW);
   }
   
+  if (processFaultLatch) return; // preserve the board cooling/fan logic above
   // If error message happens at same time as next step, no message will appear on GUI at all!
   if (!brewiePause) {
     if (mashPump->pumpIsClogged()) {
@@ -1811,12 +1862,7 @@ void Safety_Check() {
         Brewie_Pause();
       }
     }
-    if (massSensor == 65535) {
-      if (AddNotification("E118")) {
-        Brewie_Pause();
-      }
-    }
-  
+
     // Safety control for extremely long times
     if (totalTime > 60000) {
       totalTime = 59999;
@@ -1908,7 +1954,7 @@ void Brewie_Status() {
         if (leftTime >= extraTime) {
           leftTime -= extraTime;
         }
-      } else if (brewiePause && !pendingThermalFaults && !pendingValveFaults) {
+      } else if (brewiePause && !pendingThermalFaults && !pendingValveFaults && !pendingProcessFaults) {
         currStep = -2;
       }
     }
@@ -1941,9 +1987,11 @@ void Brewie_Status() {
       RBLog(RB_PUMP_DRY, 2, boilPump->isRunning(), boilPump->pumpDiag());
     }
 
+    // Run independently of the frontend request/notification state.
+    Check_Process_Safety();
     // Water Inlet functionality - Prevent Overflows
     if (powerOn && brewing && stepActive && !valveRoutePending && !manualRouteHold &&
-        !brewiePause && !thermalFaultLatch && !valveFaultLatch && !spargeFlowFault) {
+        !brewiePause && !thermalFaultLatch && !valveFaultLatch && !spargeFlowFault && !processFaultLatch) {
       if (brewieStep[STEP_SECONDARY] == 4) {
         if (massSensor/toLiter > 10.0) {
           digitalWrite(INLET_1, LOW);
@@ -1969,20 +2017,20 @@ void Brewie_Status() {
     switch(stepChangeState) {
       case 0:
         if (requestNextStep) {
-          if (lastStep) {
+          if (lastStep && brewieStepBuffer[0] == -1 && !newStep) {
             currStep = -1;
             lastStep = false;
-          } else {
-            brewieStepRequestFlag = true;
-            // Add remaining time to keep total time "accurate"
+          } else if (!stepActive && !valveRoutePending) {
+            // Account for the departing step once, not the new active step
+            // when a deferred look-ahead request is finally transmitted.
             totalTime += leftTime;
             stepTime = 0;
             leftTime = 0;
-
-            stepChangeState++;
-            stepChangeTime = millis();
           }
-        } else if (brewiePause && currStep > -1 && !pendingThermalFaults && !pendingValveFaults) {
+          // The status writer owns the transition to waiting-for-response.
+          // While the buffer is full, keep the demand pending and all safety
+          // checks active instead of starting a premature response timeout.
+        } else if (brewiePause && currStep > -1 && !pendingThermalFaults && !pendingValveFaults && !pendingProcessFaults) {
           currStep = -2;
         } else {
           // If we are way into a step without a new one in the buffer, try getting the step again
@@ -2205,7 +2253,8 @@ void Brewie_Reset() {
   boilPump->setPumpSpeed(0);
   digitalWrite(INLET_1, LOW);
   digitalWrite(INLET_2, LOW);
-  if (valveFaultLatch) { brewiePause = true; safetyShutdown = true; }
+  // R1 process faults require service intervention; do not clear on software reset.
+  if (valveFaultLatch || processFaultLatch) { brewiePause = true; safetyShutdown = true; }
   RBLog(RB_RESET, rbHadFault, rbHadThermalFault, valveFaultLatch);
 }
 
@@ -2213,6 +2262,7 @@ void Power_On() {
   digitalWrite(POWER_LIGHT, HIGH);
   if (!powerOn) {
     PORTH |= 0x80;
+    pressureQuality.reset();
     Brewie_Reset();
     delay(200);
     digitalWrite(PWR_EN_5V, HIGH);

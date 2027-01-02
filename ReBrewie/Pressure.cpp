@@ -1,122 +1,78 @@
 #include "Pressure.h"
 
-uint8_t TWIReadACK(void) {
-    TWCR = (1<<TWINT)|(1<<TWEN)|(1<<TWEA);
-    uint32_t timeout = millis();
-    while ((TWCR & (1<<TWINT)) == 0) {
-      if (millis() - timeout > 20) {
-        break;
-      }
+// Retain the original bus speed and timeout. A completed transaction is
+// required before the caller can see either output measurement.
+static bool waitTWI(uint8_t expected) {
+    const uint32_t started = millis();
+    while (!(TWCR & (1<<TWINT))) {
+        if (uint32_t(millis()-started) > 20) return false;
     }
-    return TWDR;
+    return (TWSR & 0xF8) == expected;
 }
 
-uint8_t TWIReadNACK(void) {
-    TWCR = (1<<TWINT)|(1<<TWEN);
-    uint32_t timeout = millis();
-    while ((TWCR & (1<<TWINT)) == 0) {
-      if (millis() - timeout > 20) {
-        break;
-      }
-    }
-    return TWDR;
-}
-
-void TWIWrite(uint8_t u8data) {
-    TWDR = u8data;
-    TWCR = (1<<TWINT)|(1<<TWEN);
-    uint32_t timeout = millis();
-    while ((TWCR & (1<<TWINT)) == 0) {
-      if (millis() - timeout > 20) {
-        break;
-      }
-    }
-}
-
-void TWIStart(void) {
+static bool startTWI(uint8_t expected) {
     TWCR = (1<<TWINT)|(1<<TWSTA)|(1<<TWEN);
-    while ((TWCR & (1<<TWINT)) == 0);
+    return waitTWI(expected);
 }
 
-//send stop signal
-void TWIStop(void) {
+static bool writeTWI(uint8_t data, uint8_t expected) {
+    TWDR = data;
+    TWCR = (1<<TWINT)|(1<<TWEN);
+    return waitTWI(expected);
+}
+
+static bool readTWI(uint8_t &data, bool ack) {
+    TWCR = (1<<TWINT)|(1<<TWEN)|(ack ? (1<<TWEA) : 0);
+    if (!waitTWI(ack ? 0x50 : 0x58)) return false;
+    data = TWDR;
+    return true;
+}
+
+static bool stopTWI() {
     TWCR = (1<<TWINT)|(1<<TWSTO)|(1<<TWEN);
-}
-
-uint8_t TWIGetStatus(void) {
-    uint8_t status;
-    //mask status
-    status = TWSR & 0xF8;
-    return status;
+    const uint32_t started = millis();
+    while (TWCR & (1<<TWSTO)) {
+        if (uint32_t(millis()-started) > 20) {
+            TWCR = 0;
+            TWCR = (1<<TWEN);
+            return false;
+        }
+    }
+    return true;
 }
 
 void TWIInit(void) {
-    //set SCL to 400kHz
     TWCR = 0;
     delay(10);
     TWSR = 0x00;
     TWBR = 72;
-    //enable TWI
     TWCR = (1<<TWEN);
 }
 
 uint8_t PressureReadAll(int16_t *pressure, uint16_t *temperature, uint8_t address) {
-    TWIStart();
-    if (TWIGetStatus() != 0x08)
-        return 1;
-    //select devise and send A2 A1 A0 address bits
-    TWIWrite(address << 1);
-    
-    if (TWIGetStatus() != 0x18)
-        return 2;
-    //send the rest of address
-    TWIWrite(0);
-    
-    if (TWIGetStatus() != 0x28)
-        return 3;
-    //send start
-    TWIStart();
-
-    if (TWIGetStatus() != 0x10)
-        return 4;
-    //select devise and send read bit
- 
-    TWIWrite((address << 1)|1);
-    
-    if (TWIGetStatus() != 0x40)
-        return 5;
-    *pressure = TWIReadACK();
-    *pressure <<= 8;
-    if (TWIGetStatus() != 0x50)
-        return 6;
-    *pressure |= TWIReadACK();
-    if (TWIGetStatus() != 0x50)
-        return 7;
-    *temperature = TWIReadACK();
-    *temperature <<= 8;
-    if (TWIGetStatus() != 0x50)
-        return 9;
-    *temperature |= TWIReadNACK();
-    if (TWIGetStatus() != 0x58)
-        return 10;
-
-    TWIStop();
+    uint8_t hi=0, lo=0, th=0, tl=0;
+    uint8_t error=0;
+    if (!startTWI(0x08)) error=1;
+    else if (!writeTWI(address << 1,0x18)) error=2;
+    else if (!writeTWI(0,0x28)) error=3;
+    else if (!startTWI(0x10)) error=4;
+    else if (!writeTWI((address << 1)|1,0x40)) error=5;
+    else if (!readTWI(hi,true)) error=6;
+    else if (!readTWI(lo,true)) error=7;
+    else if (!readTWI(th,true)) error=9;
+    else if (!readTWI(tl,false)) error=10;
+    if (!stopTWI() && !error) error=11;
+    if (error) return error;
+    *pressure = int16_t((uint16_t(hi)<<8)|lo);
+    *temperature = (uint16_t(th)<<8)|tl;
     return 0;
 }
 
 uint8_t ScanTWI() {
-  uint8_t address = 255;
-  for (uint8_t x = 0; x<129; x++) {
-    TWIStart();
-    //if (TWIGetStatus() != 0x08)
-        //return 1;
-    //select devise and send A2 A1 A0 address bits
-    TWIWrite(x << 1);    
-    if (TWIGetStatus() == 0x18) {
-      address = x;
-      break;
+    for (uint8_t address=0; address<128; ++address) {
+        const bool ok=startTWI(0x08) && writeTWI(address<<1,0x18);
+        const bool stopped=stopTWI();
+        if (ok && stopped) return address;
     }
-    TWIStop();
-  }
-  return address;
+    return 255;
 }

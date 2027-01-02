@@ -329,7 +329,7 @@ void Brewie::Temperature_Control() {
   } else {
     MashHeater->turnOff();
   }
-  if (_boilHeatSet && !_boilCooling) {
+  if (_boilHeatSet && !_boilCooling && _boilLevelPermit) {
     if (_boilHeaterEnable && !_mashHeaterEnable) {
         BoilHeater->turnOn();
     } else {
@@ -351,7 +351,7 @@ void Brewie::Control_Calculation() {
   } else {
     _mashHeaterEnable = false;
   }
-  if (_boilHeatSet) {
+  if (_boilHeatSet && _boilLevelPermit) {
     if (_boilSetTemp >= 100.0) {
       _boilHeaterEnable = true;
     } else {
@@ -536,6 +536,22 @@ bool Brewie::MashHeaterOn() {
 
 bool Brewie::BoilHeaterOn() {
   return BoilHeater->isActive();
+}
+
+bool Brewie::BoilHeatRequested() {
+  return _boilHeatSet && !_boilCooling;
+}
+
+// Inhibit rather than pretending that a stale level is sufficient. The
+// interrupted boil pulse cannot restart until a normal control calculation.
+// Already-qualified thermal faults remain untouched.
+void Brewie::SetBoilLevelPermit(bool permit) {
+  _boilLevelPermit = permit;
+  if (!permit) {
+    BoilHeater->turnOff();
+    _boilHeaterEnable = false;
+    _boilHeaterControl = 0;
+  }
 }
 
 bool Brewie::MashTempReached() {

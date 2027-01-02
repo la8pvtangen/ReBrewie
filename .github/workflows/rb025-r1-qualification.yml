@@ -1,0 +1,74 @@
+name: RB-FW-025-R1 offline qualification (hardware hold)
+on:
+  push:
+    branches: [rabalder/fw025-r1-qualification]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  qualify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify exact candidate source
+        run: |
+          sha256sum -c RB-FW-025-R1-source.sha256
+          grep -F '#include "B20Plus.h"' ReBrewie/ReBrewie.ino
+      - name: Host regression and safety gates
+        run: |
+          set -euo pipefail
+          python3 tests/full_brew_simulation.py --real-valve --sanitize
+          python3 tests/full_brew_simulation.py --real-valve --sanitize --serial-qualification
+          python3 tests/rb019_qualification.py
+          python3 tests/rb025_r1_qualification.py
+          python3 tests/rb025_r1_pressure.py
+          python3 tests/rb025_r1_heater.py
+          python3 tests/valve_heater_interlock.py
+      - uses: arduino/setup-arduino-cli@v2.0.0
+        with:
+          version: "1.2.2"
+      - name: Pinned AVR toolchain
+        run: |
+          arduino-cli core update-index
+          arduino-cli core install arduino:avr@1.8.6
+          arduino-cli lib update-index
+          arduino-cli lib install "OneWire@2.3.8" "DallasTemperature@3.9.0"
+      - name: Two reproducible AVR builds, qualification only
+        run: |
+          set -euo pipefail
+          ID=$(sha256sum ReBrewie/ReBrewie.ino | cut -c1-8)
+          for n in 1 2; do
+            arduino-cli compile --clean --fqbn arduino:avr:mega:cpu=atmega2560 --build-property "compiler.cpp.extra_flags=-DRB_BUILD_ID=0x${ID}UL" --build-path "$RUNNER_TEMP/r1-build-$n" --output-dir "$RUNNER_TEMP/r1-out-$n" ReBrewie
+          done
+          cmp "$RUNNER_TEMP/r1-out-1/ReBrewie.ino.hex" "$RUNNER_TEMP/r1-out-2/ReBrewie.ino.hex"
+          sha256sum "$RUNNER_TEMP"/r1-out-*/ReBrewie.ino.hex
+          python3 - "$RUNNER_TEMP/r1-out-1/ReBrewie.ino.hex" <<'PY'
+          from pathlib import Path
+          import sys
+          rows=Path(sys.argv[1]).read_text().splitlines()
+          assert rows and rows[-1]==":00000001FF"
+          base=0; occupied=set()
+          for row in rows:
+              assert row.startswith(":")
+              raw=bytes.fromhex(row[1:]); assert len(raw)==raw[0]+5 and sum(raw)%256==0
+              addr=int.from_bytes(raw[1:3],"big"); typ=raw[3]; data=raw[4:-1]
+              if typ==0:
+                  for a in range(base+addr,base+addr+len(data)):
+                      assert 0<=a<253952 and a not in occupied
+                      occupied.add(a)
+              elif typ==4:
+                  assert len(data)==2; base=int.from_bytes(data,"big")<<16
+              elif typ==2:
+                  assert len(data)==2; base=int.from_bytes(data,"big")<<4
+              else:
+                  assert typ in (1,3,5)
+          assert occupied
+          print("PASS identical clean HEX builds and address bounds. No firmware artifact published.")
+          PY
+          arduino-cli version
+          arduino-cli core list
+          arduino-cli lib list
+          git rev-parse HEAD

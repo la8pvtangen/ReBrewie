@@ -237,7 +237,9 @@ struct Pump {
 struct Brewie {
     float mashTarget=0,boilTarget=0,boilingPoint=100;
     bool cooling=false,mashReached=false,boilReached=false,mashError=false,boilError=false,coolingError=false;
-    bool mashHeater=false,boilHeater=false;
+    bool mashHeater=false,boilHeater=false,boilLevelPermit=false;
+    bool BoilHeatRequested(){return boilTarget>0&&!cooling;}
+    void SetBoilLevelPermit(bool permit){boilLevelPermit=permit;if(!permit)boilHeater=false;}
     void Start(){}
     void Reset(){mashTarget=boilTarget=0;cooling=false;mashHeater=boilHeater=false;mashReached=boilReached=false;mashError=boilError=coolingError=false;}
     void SetHeating(){cooling=false;}
@@ -258,7 +260,7 @@ struct Brewie {
 } controller;
 
 // Extern declarations before including the actual extracted code.
-void Process_Sensors(){}
+void Process_Sensors();
 void Process_Temperature(){}
 void Power_On();
 void Power_Off();
@@ -275,6 +277,7 @@ bool Step_Complete();
 void Run_Sparge();
 void Fill_Boil_Tank();
 void Safety_Check();
+void Check_Process_Safety();
 void Check_Qualified_Thermal_Faults();
 void Close_All_Valves();
 void Brewie_Reset();
@@ -315,6 +318,19 @@ void Finish_Power_Off(){powerOffPending=false;powerOn=false;}
 
 static double massRaw=200;
 static bool waterFlow=true;
+// Existing scheduler model supplies ideal fresh pressure from synthetic tank.
+// Dedicated R1 probes inject invalid/stale samples and run the actual safety logic.
+void Process_Sensors(){
+    if(!boilPump)return;
+    const bool stopped=!boilPump->isRunning() && boilPump->pumpTach()<5;
+    pressureQuality.observePump(stopped,millis());
+    pressureQuality.rawAccepted(millis());
+    if(stopped){
+        waterVolume=float(massSensor)/toLiter;
+        pressureQuality.levelAccepted(millis(),waterVolume);
+    }
+}
+
 static void advanceClock(uint32_t dt){
     clockMs+=dt;
 #ifdef RB_REAL_VALVE

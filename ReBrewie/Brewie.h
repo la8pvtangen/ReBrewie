@@ -16,6 +16,8 @@ class Brewie {
     void Cooling_Calculation();
     bool MashHeaterOn();
     bool BoilHeaterOn();
+    bool BoilHeatRequested();
+    void SetBoilLevelPermit(bool);
     bool MashTempReached();
     bool BoilTempReached();
     void SetCooling();
@@ -50,6 +52,7 @@ class Brewie {
     
     bool _mashHeatSet;
     bool _boilHeatSet;
+    bool _boilLevelPermit = false;
     bool _mashHeaterEnable;
     bool _boilHeaterEnable;
     bool _boilCoolingEnable;

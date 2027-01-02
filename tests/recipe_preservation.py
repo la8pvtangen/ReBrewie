@@ -9,7 +9,7 @@ prefix=r'''
 #include <cstdio>
 #include "rb_test_support.h"
 uint16_t valveFaultLatch=0;
-uint8_t thermalFaultLatch=0;
+uint8_t thermalFaultLatch=0,processFaultLatch=0;
 bool spargeFlowFault=false;
 bool valveRoutePending=false;
 uint16_t routeIdentity=0;
